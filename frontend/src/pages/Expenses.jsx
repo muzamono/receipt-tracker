@@ -31,8 +31,12 @@ export default function Expenses() {
     fetchPaymentTypes()
   }, [])
 
-  function handleDelete(id) {
-    client.delete(`/expenses/${id}`).then(fetchExpenses)
+  function handleDelete(expense) {
+    const label = expense.merchant || 'this expense'
+    const amount = `${expense.currency} ${parseFloat(expense.total_amount).toFixed(2)}`
+    const confirmed = window.confirm(`Delete ${label} (${amount})? This cannot be undone.`)
+    if (!confirmed) return
+    client.delete(`/expenses/${expense.id}`).then(fetchExpenses)
   }
 
   function handleDone() {
@@ -171,7 +175,11 @@ export default function Expenses() {
 
       {formMode && (
         <div style={{ marginBottom: '20px' }}>
-          <ExpenseForm onSuccess={handleDone} expense={editingExpense} />
+          <ExpenseForm
+            key={editingExpense ? editingExpense.id : 'new'}
+            onSuccess={handleDone}
+            expense={editingExpense}
+          />
           {formMode === 'edit' && (
             <button
               onClick={() => { setFormMode(null); setEditingExpense(null) }}
@@ -321,7 +329,7 @@ export default function Expenses() {
                 Edit
               </button>
               <button
-                onClick={() => handleDelete(e.id)}
+                onClick={() => handleDelete(e)}
                 style={{ background: 'none', border: 'none', color: '#C0392B', fontSize: '12px', cursor: 'pointer', padding: 0 }}
               >
                 Delete

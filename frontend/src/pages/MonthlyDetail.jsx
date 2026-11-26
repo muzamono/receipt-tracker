@@ -48,11 +48,14 @@ export default function MonthlyDetail() {
     return found?.color || '#8A8780'
   }
 
-  const chartData = Object.entries(byCategory).map(([cat, amount]) => ({
-    name: categoryName(cat),
-    value: amount,
-    color: categoryColor(cat)
-  }))
+  // Sorted once here, so the pie slices and the legend always share the same order
+  const chartData = Object.entries(byCategory)
+    .map(([cat, amount]) => ({
+      name: categoryName(cat),
+      value: amount,
+      color: categoryColor(cat)
+    }))
+    .sort((a, b) => b.value - a.value)
 
   const total = filtered.reduce((sum, e) => sum + parseFloat(e.total_amount), 0)
 
@@ -107,31 +110,29 @@ export default function MonthlyDetail() {
             </ResponsiveContainer>
           </div>
 
-          {chartData
-            .sort((a, b) => b.value - a.value)
-            .map((entry) => (
-              <div key={entry.name} style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 0',
-                borderBottom: '1px dashed #E5E2DA'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{
-                    width: '10px',
-                    height: '10px',
-                    borderRadius: '50%',
-                    background: entry.color,
-                    display: 'inline-block'
-                  }} />
-                  <span style={{ fontSize: '14px' }}>{entry.name}</span>
-                </div>
-                <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>
-                  RM {entry.value.toFixed(2)}
-                </span>
+          {chartData.map((entry) => (
+            <div key={entry.name} style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '10px 0',
+              borderBottom: '1px dashed #E5E2DA'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{
+                  width: '10px',
+                  height: '10px',
+                  borderRadius: '50%',
+                  background: entry.color,
+                  display: 'inline-block'
+                }} />
+                <span style={{ fontSize: '14px' }}>{entry.name}</span>
               </div>
-            ))}
+              <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>
+                RM {entry.value.toFixed(2)}
+              </span>
+            </div>
+          ))}
         </>
       )}
     </div>

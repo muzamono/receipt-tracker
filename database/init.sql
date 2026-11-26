@@ -29,10 +29,22 @@ CREATE TABLE expenses (
     currency TEXT DEFAULT 'MYR',
     category_id INT REFERENCES categories(id),
     notes TEXT,
-    line_items JSONB,
     created_at TIMESTAMP DEFAULT NOW(),
     payment_type_id INT REFERENCES payment_types(id)
 );
+
+CREATE TABLE expense_items (
+    id SERIAL PRIMARY KEY,
+    expense_id INT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    quantity NUMERIC(10, 3) NOT NULL DEFAULT 1,
+    unit_price NUMERIC(10, 2),
+    total NUMERIC(10, 2) NOT NULL,
+    position INT NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_expense_items_expense_id ON expense_items (expense_id);
+CREATE INDEX idx_expense_items_name ON expense_items (LOWER(name));
 
 INSERT INTO categories (id, name, color) VALUES
     (1, 'Food', '#5B8A72'),

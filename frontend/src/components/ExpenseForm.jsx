@@ -1,5 +1,11 @@
-import { useState, useEffect } from 'react'
-import client, { uploadReceipt, extractReceipt, receiptImageUrl } from '../api/client'
+import { useState, useEffect, useRef } from 'react'
+import client, {
+  uploadReceipt,
+  extractReceipt,
+  rerunExtraction,
+  deleteReceipt,
+  receiptImageUrl
+} from '../api/client'
 
 const inputStyle = {
   width: '100%',
@@ -32,9 +38,26 @@ export default function ExpenseForm({ onSuccess, expense }) {
   const [extracting, setExtracting] = useState(false)
   const [extractionConfidence, setExtractionConfidence] = useState(null)
 
+  // Id of a receipt created during this form session that is not yet linked
+  // to a saved expense. It is deleted if the form closes without saving.
+  const pendingReceiptRef = useRef(null)
+
+  const items = Array.isArray(form.line_items) ? form.line_items : []
+  const itemsSum = items.reduce((sum, it) => sum + (parseFloat(it.total) || 0), 0)
+  const amountValue = parseFloat(form.total_amount) || 0
+  const showSetAmount = itemsSum > 0 && Math.abs(itemsSum - amountValue) > 0.005
+
   useEffect(() => {
     client.get('/categories').then(res => setCategories(res.data))
     client.get('/payment-types').then(res => setPaymentTypes(res.data))
+  }, [])
+
+  // Runs when the form closes (cancel, switching expense, leaving the page)
+  useEffect(() => {
+    return () => {
+      const id = pendingReceiptRef.current
+      if (id) deleteReceipt(id).catch(() => {})
+    }
   }, [])
 
   useEffect(() => {
@@ -60,8 +83,57 @@ export default function ExpenseForm({ onSuccess, expense }) {
     setForm({ ...form, [e.target.name]: e.target.value })
   }
 
+  // ---- Item breakdown editing ----
+
+  function addItem() {
+    setForm(f => ({
+      ...f,
+      line_items: [...(Array.isArray(f.line_items) ? f.line_items : []), { name: '', quantity: 1, total: '' }]
+    }))
+  }
+
+  function updateItem(idx, field, value) {
+    setForm(f => ({
+      ...f,
+      line_items: f.line_items.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
+    }))
+  }
+
+  function removeItem(idx) {
+    setForm(f => {
+      const next = f.line_items.filter((_, i) => i !== idx)
+      return { ...f, line_items: next.length ? next : null }
+    })
+  }
+
+  // ---- Receipt handling ----
+
+  // Remember a newly created receipt; discard the previous unsaved one if the photo was replaced
+  function trackNewReceipt(id) {
+    const previous = pendingReceiptRef.current
+    if (previous && previous !== id) deleteReceipt(previous).catch(() => {})
+    pendingReceiptRef.current = id
+  }
+
+  function applyExtraction(receipt_id, extracted) {
+    setForm(f => ({
+      ...f,
+      merchant: extracted.merchant || f.merchant,
+      expense_date: extracted.date || f.expense_date,
+      total_amount: extracted.total_amount ?? f.total_amount,
+      currency: extracted.currency || f.currency,
+      category_id: extracted.category_id || f.category_id,
+      line_items: extracted.line_items?.length ? extracted.line_items : f.line_items,
+      receipt_id
+    }))
+    setExtractionConfidence(extracted.extraction_confidence)
+  }
+
   async function handleScanReceipt(e) {
-    const file = e.target.files[0]
+    const input = e.target
+    const file = input.files[0]
+    // Reset the picker so the same photo can be selected again to retry
+    input.value = ''
     if (!file) return
 
     setPhotoPreview(URL.createObjectURL(file))
@@ -71,27 +143,32 @@ export default function ExpenseForm({ onSuccess, expense }) {
     try {
       const res = await extractReceipt(file)
       const { receipt_id, extracted } = res.data
-
-      setForm(f => ({
-        ...f,
-        merchant: extracted.merchant || f.merchant,
-        expense_date: extracted.date || f.expense_date,
-        total_amount: extracted.total_amount ?? f.total_amount,
-        currency: extracted.currency || f.currency,
-        category_id: extracted.category_id || f.category_id,
-        line_items: extracted.line_items || f.line_items,
-        receipt_id
-      }))
-      setExtractionConfidence(extracted.extraction_confidence)
+      trackNewReceipt(receipt_id)
+      applyExtraction(receipt_id, extracted)
     } catch (err) {
-      alert('Extraction failed. Please fill in the details manually.')
+      // Nothing was saved on the server. Only save the photo if the user confirms.
+      const saveAnyway = window.confirm('Extraction failed. Save the image anyway?')
+      if (saveAnyway) {
+        try {
+          const res = await uploadReceipt(file)
+          trackNewReceipt(res.data.id)
+          setForm(f => ({ ...f, receipt_id: res.data.id }))
+        } catch (uploadErr) {
+          setPhotoPreview(null)
+          alert('Could not save the image. Please try again.')
+        }
+      } else {
+        setPhotoPreview(null)
+      }
     } finally {
       setExtracting(false)
     }
   }
 
   async function handlePhotoOnly(e) {
-    const file = e.target.files[0]
+    const input = e.target
+    const file = input.files[0]
+    input.value = ''
     if (!file) return
 
     setPhotoPreview(URL.createObjectURL(file))
@@ -99,19 +176,61 @@ export default function ExpenseForm({ onSuccess, expense }) {
 
     try {
       const res = await uploadReceipt(file)
+      trackNewReceipt(res.data.id)
       setForm(f => ({ ...f, receipt_id: res.data.id }))
     } finally {
       setUploading(false)
     }
   }
 
+  async function handleRerunExtraction() {
+    if (!form.receipt_id) return
+
+    setExtracting(true)
+    setExtractionConfidence(null)
+
+    try {
+      const res = await rerunExtraction(form.receipt_id)
+      applyExtraction(res.data.receipt_id, res.data.extracted)
+    } catch (err) {
+      alert('Extraction failed. The saved photo was kept.')
+    } finally {
+      setExtracting(false)
+    }
+  }
+
   function handleSubmit(e) {
     e.preventDefault()
+
+    // Clean up the item rows: skip blank rows, block half-filled ones
+    const cleanedItems = []
+    for (const item of items) {
+      const name = (item.name || '').trim()
+      const hasTotal = item.total !== '' && item.total != null
+      if (!name && !hasTotal) continue
+
+      const total = parseFloat(item.total)
+      if (!name || isNaN(total)) {
+        alert('Each item needs a name and a price. Fill in or remove the incomplete rows.')
+        return
+      }
+
+      const parsedQty = parseFloat(item.quantity)
+      const quantity = parsedQty > 0 ? parsedQty : 1
+      cleanedItems.push({
+        name,
+        quantity,
+        unit_price: Math.round((total / quantity) * 100) / 100,
+        total
+      })
+    }
+
     const payload = {
       ...form,
       total_amount: parseFloat(form.total_amount),
       category_id: form.category_id ? parseInt(form.category_id) : null,
-      payment_type_id: form.payment_type_id ? parseInt(form.payment_type_id) : null
+      payment_type_id: form.payment_type_id ? parseInt(form.payment_type_id) : null,
+      line_items: cleanedItems.length ? cleanedItems : null
     }
 
     const request = expense
@@ -119,6 +238,8 @@ export default function ExpenseForm({ onSuccess, expense }) {
       : client.post('/expenses', payload)
 
     request.then(() => {
+      // The receipt is now linked to a saved expense, so keep it
+      pendingReceiptRef.current = null
       onSuccess()
       if (!expense) {
         setForm(emptyForm)
@@ -181,6 +302,28 @@ export default function ExpenseForm({ onSuccess, expense }) {
         </label>
       </div>
 
+      {/* Re-run extraction on the saved photo */}
+      {form.receipt_id && (
+        <button
+          type="button"
+          onClick={handleRerunExtraction}
+          disabled={busy}
+          style={{
+            padding: '12px',
+            background: 'none',
+            border: '1px solid #5B8A72',
+            borderRadius: '8px',
+            fontSize: '14px',
+            fontWeight: 600,
+            color: '#5B8A72',
+            cursor: busy ? 'not-allowed' : 'pointer',
+            opacity: busy ? 0.6 : 1
+          }}
+        >
+          {extracting ? 'Extracting...' : 'Re-run extraction on saved photo'}
+        </button>
+      )}
+
       {/* Extraction confidence badge */}
       {extractionConfidence && (
         <div style={{
@@ -191,7 +334,7 @@ export default function ExpenseForm({ onSuccess, expense }) {
           color: extractionConfidence === 'high' ? '#5B8A72' : extractionConfidence === 'medium' ? '#B07D2A' : '#C0392B'
         }}>
           Extraction confidence: <strong>{extractionConfidence}</strong>
-          {extractionConfidence !== 'high' && ' — please review the fields below carefully.'}
+          {extractionConfidence !== 'high' && ' - please review the fields below carefully.'}
         </div>
       )}
 
@@ -221,6 +364,113 @@ export default function ExpenseForm({ onSuccess, expense }) {
         ))}
       </select>
       <input name="notes" placeholder="Notes (optional)" value={form.notes} onChange={handleChange} style={inputStyle} />
+
+      {/* Item breakdown */}
+      {items.length > 0 && (
+        <div style={{
+          border: '1px solid #E5E2DA',
+          borderRadius: '8px',
+          padding: '10px',
+          background: '#FFFFFF',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '12px'
+        }}>
+          <span style={{ fontSize: '13px', fontWeight: 600, color: '#8A8780' }}>Items</span>
+
+          {items.map((item, idx) => (
+            <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <input
+                placeholder="Item name"
+                value={item.name ?? ''}
+                onChange={e => updateItem(idx, 'name', e.target.value)}
+                style={inputStyle}
+              />
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="Qty"
+                  value={item.quantity ?? ''}
+                  onChange={e => updateItem(idx, 'quantity', e.target.value)}
+                  style={{ ...inputStyle, width: '80px', flex: 'none' }}
+                />
+                PCS
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Total amount for item"
+                  value={item.total ?? ''}
+                  onChange={e => updateItem(idx, 'total', e.target.value)}
+                  style={{ ...inputStyle, width: 'auto', flex: 1, minWidth: 0 }}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeItem(idx)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#C0392B',
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                    padding: '0 4px'
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '13px',
+            color: '#8A8780',
+            borderTop: '1px solid #E5E2DA',
+            paddingTop: '10px'
+          }}>
+            <span>
+              Items total: <span className="mono">{itemsSum.toFixed(2)}</span>
+            </span>
+            {showSetAmount && (
+              <button
+                type="button"
+                onClick={() => setForm(f => ({ ...f, total_amount: itemsSum.toFixed(2) }))}
+                style={{
+                  background: 'none',
+                  border: '1px solid #5B8A72',
+                  borderRadius: '6px',
+                  color: '#5B8A72',
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                  padding: '4px 8px'
+                }}
+              >
+                SET AS TOTAL AMOUNT
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={addItem}
+        style={{
+          padding: '12px',
+          background: 'none',
+          border: '1px dashed #E5E2DA',
+          borderRadius: '8px',
+          fontSize: '14px',
+          color: '#8A8780',
+          cursor: 'pointer'
+        }}
+      >
+        {items.length === 0 ? '+ Add item breakdown' : '+ Add item'}
+      </button>
 
       <button type="submit" disabled={busy} style={{
         padding: '14px',

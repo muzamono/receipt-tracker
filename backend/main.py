@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 import shutil
 from uuid import uuid4
 from pathlib import Path
@@ -17,7 +18,7 @@ from PIL import Image
 import pillow_heif
 
 from database import get_db
-from models import Expense, Category, Receipt, PaymentType
+from models import Expense, Category, Receipt, PaymentType, ExpenseItem
 from schemas import (
     ExpenseCreate, ExpenseResponse,
     CategoryResponse, CategoryCreate,
@@ -55,6 +56,23 @@ api.add_middleware(
 )
 
 api.mount("/receipt-images", StaticFiles(directory=str(UPLOAD_DIR)), name="receipt-images")
+
+
+def category_id_from_name(db: Session, name: Optional[str]) -> Optional[int]:
+    """Map a category name from extraction to a category id (case-insensitive)."""
+    if not name:
+        return None
+    category = db.query(Category).filter(Category.name.ilike(name)).first()
+    return category.id if category else None
+
+
+def remove_receipt(db: Session, receipt: Receipt) -> None:
+    """Delete a receipt row, then its photo file. Caller checks that it is not in use."""
+    file_path = receipt.file_path
+    db.delete(receipt)
+    db.commit()
+    if file_path:
+        (UPLOAD_DIR / file_path).unlink(missing_ok=True)
 
 
 @api.get("/health")
@@ -153,10 +171,19 @@ def upload_receipt(file: UploadFile = File(...), db: Session = Depends(get_db)):
     db.refresh(record)
     return record
 
+
 @api.post("/receipts/extract")
 async def extract_receipt_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    # Read bytes once for both saving and extraction
     file_bytes = await file.read()
+
+    # Run Gemini extraction first. Nothing is written to disk or the
+    # database unless this succeeds.
+    try:
+        from extraction.extract import extract_receipt
+        extracted = extract_receipt(file_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Extraction failed: {exc}")
+
     ext = Path(file.filename).suffix.lower()
     file_id = str(uuid4())
 
@@ -170,32 +197,77 @@ async def extract_receipt_endpoint(file: UploadFile = File(...), db: Session = D
         with open(UPLOAD_DIR / filename, "wb") as buffer:
             buffer.write(file_bytes)
 
-    # Create receipt record
-    receipt = Receipt(file_name=file.filename, file_path=filename, status="pending")
-    db.add(receipt)
-    db.commit()
-    db.refresh(receipt)
-
-    # Run Gemini extraction
-    from extraction.extract import extract_receipt
-    extracted = extract_receipt(file_bytes)
-
-    # Map category name → category_id (case-insensitive)
-    category_id = None
-    if extracted.get("category"):
-        category = db.query(Category).filter(
-            Category.name.ilike(extracted["category"])
-        ).first()
-        if category:
-            category_id = category.id
+    # Create receipt record. If this fails, remove the file that was just written.
+    try:
+        receipt = Receipt(
+            file_name=file.filename,
+            file_path=filename,
+            status="processed",
+            raw_ai_response=extracted,
+        )
+        db.add(receipt)
+        db.commit()
+        db.refresh(receipt)
+    except Exception:
+        db.rollback()
+        (UPLOAD_DIR / filename).unlink(missing_ok=True)
+        raise
 
     return {
         "receipt_id": receipt.id,
         "extracted": {
             **extracted,
-            "category_id": category_id,
+            "category_id": category_id_from_name(db, extracted.get("category")),
         }
     }
+
+
+@api.post("/receipts/{receipt_id}/extract")
+def rerun_extraction(receipt_id: int, db: Session = Depends(get_db)):
+    """Run extraction again on a photo that is already saved."""
+    receipt = db.query(Receipt).filter(Receipt.id == receipt_id).first()
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    if not receipt.file_path:
+        raise HTTPException(status_code=404, detail="Receipt has no saved file")
+
+    file_path = UPLOAD_DIR / receipt.file_path
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Saved photo file not found")
+
+    try:
+        from extraction.extract import extract_receipt
+        extracted = extract_receipt(file_path)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Extraction failed: {exc}")
+
+    receipt.raw_ai_response = extracted
+    receipt.status = "processed"
+    db.commit()
+
+    return {
+        "receipt_id": receipt.id,
+        "extracted": {
+            **extracted,
+            "category_id": category_id_from_name(db, extracted.get("category")),
+        }
+    }
+
+
+@api.delete("/receipts/{receipt_id}")
+def delete_receipt(receipt_id: int, db: Session = Depends(get_db)):
+    """Delete a receipt and its photo. Refused if any expense still uses it."""
+    receipt = db.query(Receipt).filter(Receipt.id == receipt_id).first()
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+
+    in_use = db.query(Expense).filter(Expense.receipt_id == receipt_id).first()
+    if in_use:
+        raise HTTPException(status_code=409, detail="Receipt is used by an expense")
+
+    remove_receipt(db, receipt)
+    return {"deleted": receipt_id}
+
 
 @api.post("/expenses", response_model=ExpenseResponse)
 def create_expense(expense: ExpenseCreate, db: Session = Depends(get_db)):
@@ -265,8 +337,19 @@ def delete_expense(expense_id: int, db: Session = Depends(get_db)):
     record = db.query(Expense).filter(Expense.id == expense_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Expense not found")
+
+    receipt_id = record.receipt_id
     db.delete(record)
     db.commit()
+
+    # Remove the receipt photo too, unless another expense still uses it
+    if receipt_id:
+        still_used = db.query(Expense).filter(Expense.receipt_id == receipt_id).first()
+        if not still_used:
+            receipt = db.query(Receipt).filter(Receipt.id == receipt_id).first()
+            if receipt:
+                remove_receipt(db, receipt)
+
     return {"deleted": expense_id}
 
 
@@ -280,6 +363,64 @@ def update_expense(expense_id: int, expense: ExpenseCreate, db: Session = Depend
     db.commit()
     db.refresh(record)
     return record
+
+
+@api.get("/items")
+def search_items(
+    name: str,
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Find expense items whose name has a word starting with the search text
+    (case-insensitive). When year and month are given, only that month is
+    searched. month is 0-indexed, the same as the CSV export.
+    """
+    term = name.strip()
+    items = []
+
+    if term:
+        # Match at the start of a word, so "rice" finds "Jasmine Rice" but not "Bestprice".
+        # If the search starts with a symbol, a word boundary cannot apply, so skip it.
+        pattern = (r"\m" if term[0].isalnum() else "") + re.escape(term)
+
+        query = (
+            db.query(ExpenseItem, Expense)
+            .join(Expense, ExpenseItem.expense_id == Expense.id)
+            .filter(ExpenseItem.name.op("~*")(pattern))
+        )
+
+        if year is not None and month is not None:
+            query = query.filter(
+                extract("year", Expense.expense_date) == year,
+                extract("month", Expense.expense_date) == month + 1,
+            )
+
+        rows = query.order_by(Expense.expense_date.desc(), ExpenseItem.id).all()
+
+        items = [
+            {
+                "id": item.id,
+                "expense_id": expense.id,
+                "name": item.name,
+                "quantity": float(item.quantity),
+                "unit_price": float(item.unit_price) if item.unit_price is not None else None,
+                "total": float(item.total),
+                "expense_date": expense.expense_date.isoformat() if expense.expense_date else None,
+                "merchant": expense.merchant,
+                "currency": expense.currency,
+            }
+            for item, expense in rows
+        ]
+
+    return {
+        "name": term,
+        "count": len(items),
+        "total_quantity": round(sum(i["quantity"] for i in items), 3),
+        "total_spent": round(sum(i["total"] for i in items), 2),
+        "items": items,
+    }
 
 
 # Root app: API under /api, then the built frontend for everything else (must be last)

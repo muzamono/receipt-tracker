@@ -31,6 +31,14 @@ export function extractReceipt(file) {
   })
 }
 
+export function rerunExtraction(receiptId) {
+  return client.post(`/receipts/${receiptId}/extract`)
+}
+
+export function deleteReceipt(receiptId) {
+  return client.delete(`/receipts/${receiptId}`)
+}
+
 export function receiptImageUrl(filename) {
   return `${baseURL}/receipt-images/${filename}`
 }
