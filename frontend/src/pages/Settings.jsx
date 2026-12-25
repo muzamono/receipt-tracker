@@ -3,9 +3,8 @@ import PaymentTypes from './PaymentTypes'
 
 export default function Settings() {
   return (
-    <div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <Categories />
-      <div style={{ height: '28px' }} />
       <PaymentTypes />
     </div>
   )

@@ -1,11 +1,12 @@
 import csv
 import io
+import logging
 import re
-import shutil
 from uuid import uuid4
 from pathlib import Path
 from typing import List, Optional
 from datetime import date
+from decimal import Decimal
 
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +19,10 @@ from PIL import Image
 import pillow_heif
 
 from database import get_db
+from duplicates import (
+    find_duplicate, duplicate_detail, normalise_merchant,
+    file_sha256, find_expense_by_photo,
+)
 from models import Expense, Category, Receipt, PaymentType, ExpenseItem
 from schemas import (
     ExpenseCreate, ExpenseResponse,
@@ -27,6 +32,8 @@ from schemas import (
 )
 
 pillow_heif.register_heif_opener()
+
+logger = logging.getLogger("uvicorn.error")
 
 UPLOAD_DIR = Path(__file__).parent.parent / "data" / "receipts"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -73,6 +80,30 @@ def remove_receipt(db: Session, receipt: Receipt) -> None:
     db.commit()
     if file_path:
         (UPLOAD_DIR / file_path).unlink(missing_ok=True)
+
+
+def run_extraction(source) -> dict:
+    """Run receipt extraction. Failures become HTTP errors whose detail is a readable reason."""
+    try:
+        from extraction.extract import extract_receipt, ExtractionError
+    except Exception:
+        logger.exception("Could not load the extraction module")
+        raise HTTPException(
+            status_code=500,
+            detail="The extraction service could not start. Check the Gemini API key in .env and the backend logs.",
+        )
+
+    try:
+        return extract_receipt(source)
+    except ExtractionError as exc:
+        logger.warning("Extraction failed: %s", exc.reason, exc_info=True)
+        raise HTTPException(status_code=422, detail=exc.reason)
+    except Exception:
+        logger.exception("Unexpected extraction error")
+        raise HTTPException(
+            status_code=500,
+            detail="Unexpected error during extraction. Check the backend logs.",
+        )
 
 
 @api.get("/health")
@@ -151,43 +182,11 @@ def delete_payment_type(payment_type_id: int, db: Session = Depends(get_db)):
     return {"deleted": payment_type_id}
 
 
-@api.post("/receipts/upload", response_model=ReceiptResponse)
-def upload_receipt(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    ext = Path(file.filename).suffix.lower()
+def save_photo_file(file_bytes: bytes, original_name: str) -> str:
+    """Write the photo to disk (HEIC becomes JPEG) and return the stored file name."""
+    ext = Path(original_name).suffix.lower()
     file_id = str(uuid4())
 
-    if ext == ".heic":
-        image = Image.open(file.file)
-        filename = f"{file_id}.jpg"
-        image.save(UPLOAD_DIR / filename, "JPEG")
-    else:
-        filename = f"{file_id}{ext}"
-        with open(UPLOAD_DIR / filename, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-    record = Receipt(file_name=file.filename, file_path=filename, status="pending")
-    db.add(record)
-    db.commit()
-    db.refresh(record)
-    return record
-
-
-@api.post("/receipts/extract")
-async def extract_receipt_endpoint(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    file_bytes = await file.read()
-
-    # Run Gemini extraction first. Nothing is written to disk or the
-    # database unless this succeeds.
-    try:
-        from extraction.extract import extract_receipt
-        extracted = extract_receipt(file_bytes)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Extraction failed: {exc}")
-
-    ext = Path(file.filename).suffix.lower()
-    file_id = str(uuid4())
-
-    # Save file to disk
     if ext == ".heic":
         image = Image.open(io.BytesIO(file_bytes))
         filename = f"{file_id}.jpg"
@@ -196,6 +195,69 @@ async def extract_receipt_endpoint(file: UploadFile = File(...), db: Session = D
         filename = f"{file_id}{ext}"
         with open(UPLOAD_DIR / filename, "wb") as buffer:
             buffer.write(file_bytes)
+    return filename
+
+
+def check_photo_duplicate(db: Session, file_hash: str) -> None:
+    """Raise 409 if these exact photo bytes are already attached to a saved expense."""
+    duplicate = find_expense_by_photo(db, file_hash)
+    if duplicate:
+        raise HTTPException(
+            status_code=409,
+            detail=duplicate_detail(duplicate, code="duplicate_photo"),
+        )
+
+
+@api.post("/receipts/upload", response_model=ReceiptResponse)
+async def upload_receipt(
+    file: UploadFile = File(...),
+    allow_duplicate: bool = False,
+    db: Session = Depends(get_db),
+):
+    file_bytes = await file.read()
+
+    # Hash the original bytes, before any HEIC conversion
+    file_hash = file_sha256(file_bytes)
+    if not allow_duplicate:
+        check_photo_duplicate(db, file_hash)
+
+    filename = save_photo_file(file_bytes, file.filename)
+
+    try:
+        record = Receipt(
+            file_name=file.filename,
+            file_path=filename,
+            status="pending",
+            file_hash=file_hash,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+    except Exception:
+        db.rollback()
+        (UPLOAD_DIR / filename).unlink(missing_ok=True)
+        raise
+    return record
+
+
+@api.post("/receipts/extract")
+async def extract_receipt_endpoint(
+    file: UploadFile = File(...),
+    allow_duplicate: bool = False,
+    db: Session = Depends(get_db),
+):
+    file_bytes = await file.read()
+
+    # Cheap check first: if this exact photo is already saved, skip the Gemini call
+    file_hash = file_sha256(file_bytes)
+    if not allow_duplicate:
+        check_photo_duplicate(db, file_hash)
+
+    # Run Gemini extraction before anything is written to disk or the
+    # database, so a failed extraction leaves nothing behind.
+    extracted = run_extraction(file_bytes)
+
+    filename = save_photo_file(file_bytes, file.filename)
 
     # Create receipt record. If this fails, remove the file that was just written.
     try:
@@ -204,6 +266,7 @@ async def extract_receipt_endpoint(file: UploadFile = File(...), db: Session = D
             file_path=filename,
             status="processed",
             raw_ai_response=extracted,
+            file_hash=file_hash,
         )
         db.add(receipt)
         db.commit()
@@ -235,11 +298,7 @@ def rerun_extraction(receipt_id: int, db: Session = Depends(get_db)):
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Saved photo file not found")
 
-    try:
-        from extraction.extract import extract_receipt
-        extracted = extract_receipt(file_path)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Extraction failed: {exc}")
+    extracted = run_extraction(file_path)
 
     receipt.raw_ai_response = extracted
     receipt.status = "processed"
@@ -270,7 +329,18 @@ def delete_receipt(receipt_id: int, db: Session = Depends(get_db)):
 
 
 @api.post("/expenses", response_model=ExpenseResponse)
-def create_expense(expense: ExpenseCreate, db: Session = Depends(get_db)):
+def create_expense(
+    expense: ExpenseCreate,
+    confirm_duplicate: bool = False,
+    db: Session = Depends(get_db),
+):
+    if not confirm_duplicate:
+        duplicate = find_duplicate(
+            db, expense.merchant, expense.expense_date, expense.total_amount
+        )
+        if duplicate:
+            raise HTTPException(status_code=409, detail=duplicate_detail(duplicate))
+
     record = Expense(**expense.model_dump())
     db.add(record)
     db.commit()
@@ -354,10 +424,30 @@ def delete_expense(expense_id: int, db: Session = Depends(get_db)):
 
 
 @api.put("/expenses/{expense_id}", response_model=ExpenseResponse)
-def update_expense(expense_id: int, expense: ExpenseCreate, db: Session = Depends(get_db)):
+def update_expense(
+    expense_id: int,
+    expense: ExpenseCreate,
+    confirm_duplicate: bool = False,
+    db: Session = Depends(get_db),
+):
     record = db.query(Expense).filter(Expense.id == expense_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Expense not found")
+
+    # Only check when a field the duplicate rule depends on has changed
+    key_changed = (
+        record.expense_date != expense.expense_date
+        or Decimal(str(record.total_amount)) != Decimal(str(expense.total_amount)).quantize(Decimal("0.01"))
+        or normalise_merchant(record.merchant) != normalise_merchant(expense.merchant)
+    )
+    if key_changed and not confirm_duplicate:
+        duplicate = find_duplicate(
+            db, expense.merchant, expense.expense_date, expense.total_amount,
+            exclude_id=expense_id,
+        )
+        if duplicate:
+            raise HTTPException(status_code=409, detail=duplicate_detail(duplicate))
+
     for key, value in expense.model_dump().items():
         setattr(record, key, value)
     db.commit()

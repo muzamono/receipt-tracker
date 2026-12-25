@@ -1,343 +1,312 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import client, { receiptImageUrl, baseURL } from '../api/client'
 import ExpenseForm from '../components/ExpenseForm'
-import MonthPicker from '../components/MonthPicker'
+import MonthNav from '../components/MonthNav'
+import BottomSheet from '../components/BottomSheet'
+
+const FALLBACK_COLOR = '#A9A69E'
+const DAYS_PER_PAGE = 7
+
+function dayLabel(iso) {
+  const d = new Date(iso + 'T00:00:00')
+  return d.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+}
 
 export default function Expenses() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
   const [paymentTypes, setPaymentTypes] = useState([])
-  const [formMode, setFormMode] = useState(null)
+  const [sheet, setSheet] = useState(null) // null | 'add' | 'edit'
   const [editingExpense, setEditingExpense] = useState(null)
-  const [expandedIds, setExpandedIds] = useState(new Set())
+  const [expandedId, setExpandedId] = useState(null)
+  const [categoryFilter, setCategoryFilter] = useState(null)
+  const [visibleDays, setVisibleDays] = useState(DAYS_PER_PAGE)
+  const [menuOpen, setMenuOpen] = useState(false)
 
   function fetchExpenses() {
     client.get('/expenses').then(res => setExpenses(res.data))
   }
 
-  function fetchCategories() {
-    client.get('/categories').then(res => setCategories(res.data))
-  }
-
-  function fetchPaymentTypes() {
-    client.get('/payment-types').then(res => setPaymentTypes(res.data))
-  }
-
   useEffect(() => {
     fetchExpenses()
-    fetchCategories()
-    fetchPaymentTypes()
+    client.get('/categories').then(res => setCategories(res.data))
+    client.get('/payment-types').then(res => setPaymentTypes(res.data))
   }, [])
+
+  // The add button in the app shell links here with ?add=1
+  useEffect(() => {
+    if (searchParams.get('add')) {
+      setEditingExpense(null)
+      setSheet('add')
+      const next = new URLSearchParams(searchParams)
+      next.delete('add')
+      setSearchParams(next, { replace: true })
+    }
+  }, [searchParams, setSearchParams])
+
+  const now = new Date()
+  const year = searchParams.get('year') ? parseInt(searchParams.get('year')) : now.getFullYear()
+  const month = searchParams.get('month') !== null ? parseInt(searchParams.get('month')) : now.getMonth()
+
+  function handleMonthChange(newYear, newMonth) {
+    setSearchParams({ year: newYear, month: newMonth })
+    setExpandedId(null)
+    setVisibleDays(DAYS_PER_PAGE)
+  }
 
   function handleDelete(expense) {
     const label = expense.merchant || 'this expense'
     const amount = `${expense.currency} ${parseFloat(expense.total_amount).toFixed(2)}`
     const confirmed = window.confirm(`Delete ${label} (${amount})? This cannot be undone.`)
     if (!confirmed) return
-    client.delete(`/expenses/${expense.id}`).then(fetchExpenses)
+    client.delete(`/expenses/${expense.id}`).then(() => {
+      setExpandedId(null)
+      fetchExpenses()
+    })
+  }
+
+  function closeSheet() {
+    setSheet(null)
+    setEditingExpense(null)
   }
 
   function handleDone() {
-    setFormMode(null)
-    setEditingExpense(null)
+    closeSheet()
     fetchExpenses()
   }
 
   function startEdit(expense) {
     setEditingExpense(expense)
-    setFormMode('edit')
+    setSheet('edit')
   }
 
-  function startAdd() {
-    setEditingExpense(null)
-    setFormMode(formMode === 'add' ? null : 'add')
-  }
+  const categoryById = id => categories.find(c => c.id === id)
+  const paymentTypeById = id => paymentTypes.find(p => p.id === id)
 
-  function toggleLineItems(id) {
-    setExpandedIds(prev => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
-  }
+  const monthExpenses = useMemo(
+    () => expenses.filter(e => {
+      const d = new Date(e.expense_date)
+      return d.getMonth() === month && d.getFullYear() === year
+    }),
+    [expenses, month, year]
+  )
 
-  function getCategory(id) {
-    return categories.find(c => c.id === id)
-  }
+  const shown = categoryFilter
+    ? monthExpenses.filter(e => e.category_id === categoryFilter)
+    : monthExpenses
 
-  function getPaymentType(id) {
-    return paymentTypes.find(p => p.id === id)
-  }
+  const shownTotal = shown.reduce((sum, e) => sum + parseFloat(e.total_amount), 0)
 
-  const now = new Date()
-  const hasMonthFilter = searchParams.has('year') && searchParams.has('month')
-  const year = hasMonthFilter ? parseInt(searchParams.get('year')) : now.getFullYear()
-  const month = hasMonthFilter ? parseInt(searchParams.get('month')) : now.getMonth()
+  // Newest day first, then group by day
+  const days = useMemo(() => {
+    const sorted = [...shown].sort(
+      (a, b) => b.expense_date.localeCompare(a.expense_date) || b.id - a.id
+    )
+    const groups = []
+    for (const e of sorted) {
+      const last = groups[groups.length - 1]
+      if (last && last.date === e.expense_date) {
+        last.items.push(e)
+        last.total += parseFloat(e.total_amount)
+      } else {
+        groups.push({ date: e.expense_date, total: parseFloat(e.total_amount), items: [e] })
+      }
+    }
+    return groups
+  }, [shown])
 
-  function handleMonthChange(newYear, newMonth) {
-    setSearchParams({ year: newYear, month: newMonth })
-  }
+  const shownDays = days.slice(0, visibleDays)
 
-  function clearFilter() {
-    setSearchParams({})
-  }
-
-  const filteredExpenses = hasMonthFilter
-    ? expenses.filter(e => {
-        const d = new Date(e.expense_date)
-        return d.getMonth() === month && d.getFullYear() === year
-      })
-    : expenses
-
-  const csvUrl = hasMonthFilter
-    ? `${baseURL}/expenses/export/csv?year=${year}&month=${month}`
-    : `${baseURL}/expenses/export/csv`
+  const csvBase = `${baseURL}/expenses/export/csv`
 
   return (
     <div>
-      {hasMonthFilter ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-          <div style={{ flex: 1 }}>
-            <MonthPicker year={year} month={month} onChange={handleMonthChange} />
-          </div>
-          <button
-            onClick={clearFilter}
-            style={{
-              background: 'none',
-              border: '1px solid #E5E2DA',
-              borderRadius: '8px',
-              padding: '8px 12px',
-              fontSize: '13px',
-              color: '#1A1A1A',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            Show All
-          </button>
+      {/* Month, and the export menu */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
+        <div style={{ flex: 1 }}>
+          <MonthNav year={year} month={month} onChange={handleMonthChange} />
         </div>
-      ) : (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-          <span style={{ fontSize: '13px', color: '#8A8780' }}>Showing all expenses</span>
+        <button
+          type="button"
+          aria-label="More options"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen(o => !o)}
+          style={{
+            width: '44px', height: '44px', border: '1px solid var(--border)', borderRadius: '12px',
+            background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center'
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="#1A1A1A" aria-hidden="true">
+            <circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" />
+          </svg>
+        </button>
+        {menuOpen && (
+          <div
+            onClick={() => setMenuOpen(false)}
+            style={{ position: 'fixed', inset: 0, zIndex: 11 }}
+          />
+        )}
+        {menuOpen && (
+          <div className="menu" onClick={() => setMenuOpen(false)}>
+            <a href={`${csvBase}?year=${year}&month=${month}`}>Export CSV (this month)</a>
+            <a href={csvBase}>Export CSV (all)</a>
+          </div>
+        )}
+      </div>
+
+      <div className="muted" style={{ marginTop: '10px', fontSize: '13px' }}>
+        {shown.length} expense{shown.length !== 1 ? 's' : ''} ·{' '}
+        <span className="mono" style={{ color: 'var(--ink)', fontWeight: 500 }}>RM {shownTotal.toFixed(2)}</span>
+      </div>
+
+      {/* Category chips */}
+      {categories.length > 0 && (
+        <div className="chip-row" style={{ marginTop: '10px' }}>
           <button
-            onClick={() => handleMonthChange(now.getFullYear(), now.getMonth())}
-            style={{
-              background: 'none',
-              border: '1px solid #E5E2DA',
-              borderRadius: '8px',
-              padding: '8px 12px',
-              fontSize: '13px',
-              color: '#1A1A1A',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
+            type="button"
+            className={`chip${categoryFilter === null ? ' active' : ''}`}
+            onClick={() => { setCategoryFilter(null); setVisibleDays(DAYS_PER_PAGE) }}
           >
-            Filter by Month
+            All
           </button>
+          {categories.map(c => (
+            <button
+              key={c.id}
+              type="button"
+              className={`chip${categoryFilter === c.id ? ' active' : ''}`}
+              onClick={() => { setCategoryFilter(categoryFilter === c.id ? null : c.id); setVisibleDays(DAYS_PER_PAGE) }}
+            >
+              <span className="dot" style={{ background: c.color || FALLBACK_COLOR }} />
+              {c.name}
+            </button>
+          ))}
         </div>
       )}
 
-      <a
-        href={csvUrl}
-        style={{
-          display: 'block',
-          textAlign: 'center',
-          padding: '12px',
-          border: '1px solid #E5E2DA',
-          borderRadius: '10px',
-          fontSize: '14px',
-          color: '#1A1A1A',
-          textDecoration: 'none',
-          marginBottom: '10px'
-        }}
-      >
-        {hasMonthFilter ? 'Export CSV (this month)' : 'Export CSV (all)'}
-      </a>
+      {days.length === 0 && (
+        <p className="muted" style={{ fontSize: '14px', padding: '24px 4px' }}>No expenses to show.</p>
+      )}
 
-      <button
-        onClick={startAdd}
-        style={{
-          width: '100%',
-          padding: '14px',
-          background: formMode === 'add' ? '#E5E2DA' : '#5B8A72',
-          color: formMode === 'add' ? '#1A1A1A' : '#FAFAF8',
-          border: 'none',
-          borderRadius: '10px',
-          fontSize: '15px',
-          fontWeight: 600,
-          marginBottom: '16px'
-        }}
-      >
-        {formMode === 'add' ? 'Cancel' : '+ Add Expense'}
-      </button>
+      {shownDays.map(day => (
+        <section key={day.date} className="day-card">
+          <div className="day-head section-label">
+            <span>{dayLabel(day.date)}</span>
+            <span className="mono" style={{ letterSpacing: 0 }}>RM {day.total.toFixed(2)}</span>
+          </div>
 
-      {formMode && (
-        <div style={{ marginBottom: '20px' }}>
+          {day.items.map(e => {
+            const category = categoryById(e.category_id)
+            const paymentType = paymentTypeById(e.payment_type_id)
+            const lineItems = Array.isArray(e.line_items) ? e.line_items : []
+            const isOpen = expandedId === e.id
+            const subtitle = [category?.name, paymentType?.name, lineItems.length ? `${lineItems.length} items` : null]
+              .filter(Boolean)
+              .join(' · ')
+
+            return (
+              <div key={e.id}>
+                <button
+                  type="button"
+                  className={`expense-row${isOpen ? ' open' : ''}`}
+                  aria-expanded={isOpen}
+                  onClick={() => setExpandedId(isOpen ? null : e.id)}
+                >
+                  <span className="dot" style={{ background: category?.color || FALLBACK_COLOR }} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span className="title" style={{ display: 'block' }}>{e.merchant || 'Unnamed'}</span>
+                    <span className="sub" style={{ display: 'block' }}>{subtitle || 'No category'}</span>
+                  </span>
+                  <span className="mono amount" style={{ fontSize: '15px', fontWeight: 500 }}>
+                    {parseFloat(e.total_amount).toFixed(2)}
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={isOpen ? '#1A1A1A' : '#A9A69E'} strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <path d={isOpen ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} />
+                  </svg>
+                </button>
+
+                {isOpen && (
+                  <div className="detail-card">
+                    {lineItems.map((item, idx) => {
+                      const qty = item.quantity ?? 1
+                      const total = item.total ?? (item.unit_price ? qty * item.unit_price : null)
+                      return (
+                        <div key={idx} className="detail-item">
+                          <span>
+                            {item.name}
+                            {qty !== 1 && <span className="muted"> ×{qty}</span>}
+                          </span>
+                          <span className="mono">{total != null ? parseFloat(total).toFixed(2) : '-'}</span>
+                        </div>
+                      )
+                    })}
+
+                    {lineItems.length > 0 && (
+                      <div className="detail-total">
+                        <span>Items total</span>
+                        <span className="mono" style={{ color: 'var(--ink)', fontWeight: 600 }}>
+                          {lineItems.reduce((s, it) => s + (parseFloat(it.total) || 0), 0).toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+
+                    {e.notes && (
+                      <div className="muted" style={{ fontSize: '13px' }}>Notes: {e.notes}</div>
+                    )}
+
+                    {e.receipt?.file_path && (
+                      <a
+                        href={receiptImageUrl(e.receipt.file_path)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ display: 'flex', alignItems: 'center', gap: '12px', color: 'inherit', textDecoration: 'none' }}
+                      >
+                        <img
+                          src={receiptImageUrl(e.receipt.file_path)}
+                          alt="Receipt"
+                          onError={ev => { ev.target.style.display = 'none' }}
+                          style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border)' }}
+                        />
+                        <span>
+                          <span style={{ display: 'block', fontSize: '14px', fontWeight: 500 }}>Receipt photo</span>
+                          <span className="muted" style={{ display: 'block', fontSize: '12px' }}>Tap to view</span>
+                        </span>
+                      </a>
+                    )}
+
+                    <div className="detail-actions">
+                      <button type="button" style={{ borderColor: 'var(--ink)' }} onClick={() => startEdit(e)}>Edit</button>
+                      <button type="button" style={{ color: 'var(--danger)' }} onClick={() => handleDelete(e)}>Delete</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </section>
+      ))}
+
+      {days.length > visibleDays && (
+        <button
+          type="button"
+          className="btn btn-outline"
+          style={{ margin: '16px auto 0', width: '280px' }}
+          onClick={() => setVisibleDays(v => v + DAYS_PER_PAGE)}
+        >
+          Show earlier days
+        </button>
+      )}
+
+      {sheet && (
+        <BottomSheet title={sheet === 'edit' ? 'Edit expense' : 'Add expense'} onClose={closeSheet}>
           <ExpenseForm
             key={editingExpense ? editingExpense.id : 'new'}
             onSuccess={handleDone}
             expense={editingExpense}
           />
-          {formMode === 'edit' && (
-            <button
-              onClick={() => { setFormMode(null); setEditingExpense(null) }}
-              style={{
-                width: '100%',
-                padding: '12px',
-                background: 'none',
-                border: '1px solid #E5E2DA',
-                borderRadius: '8px',
-                fontSize: '14px',
-                color: '#8A8780',
-                marginTop: '8px'
-              }}
-            >
-              Cancel
-            </button>
-          )}
-        </div>
+        </BottomSheet>
       )}
-
-      {filteredExpenses.length === 0 && (
-        <p style={{ color: '#8A8780', fontSize: '14px' }}>No expenses to show.</p>
-      )}
-
-      {filteredExpenses.map(e => {
-        const category = getCategory(e.category_id)
-        const paymentType = getPaymentType(e.payment_type_id)
-        const accentColor = category?.color || '#E5E2DA'
-        const lineItems = e.line_items || []
-        const hasLineItems = Array.isArray(lineItems) && lineItems.length > 0
-        const isExpanded = expandedIds.has(e.id)
-
-        return (
-          <div key={e.id} style={{
-            background: '#FFFFFF',
-            border: '1px solid #E5E2DA',
-            borderLeft: `4px solid ${accentColor}`,
-            borderRadius: '10px',
-            padding: '14px 16px',
-            marginBottom: '10px'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div style={{ flex: 1 }}>
-                <p style={{ fontWeight: 600, fontSize: '15px', marginBottom: '4px' }}>
-                  {e.merchant || 'Unnamed'}
-                </p>
-                <p className="mono" style={{ fontSize: '12px', color: '#8A8780', marginBottom: '2px' }}>
-                  {e.expense_date}
-                </p>
-                {category && (
-                  <p style={{ fontSize: '12px', color: '#8A8780', marginBottom: '2px' }}>
-                    {category.name}
-                  </p>
-                )}
-                {paymentType && (
-                  <p style={{ fontSize: '12px', color: '#8A8780', marginBottom: '2px' }}>
-                    {paymentType.name}
-                  </p>
-                )}
-                {e.notes && (
-                  <p style={{ fontSize: '13px', color: '#8A8780', marginTop: '4px' }}>
-                    Notes: {e.notes}
-                  </p>
-                )}
-                {e.receipt?.file_path && (
-                  <a href={receiptImageUrl(e.receipt.file_path)} target="_blank" rel="noopener noreferrer">
-                    <img
-                      src={receiptImageUrl(e.receipt.file_path)}
-                      alt="Receipt"
-                      onError={ev => { ev.target.style.display = 'none' }}
-                      style={{ width: '60px', height: '60px', objectFit: 'cover', borderRadius: '6px', marginTop: '8px', border: '1px solid #E5E2DA' }}
-                    />
-                  </a>
-                )}
-              </div>
-
-              <div onClick={() => hasLineItems && toggleLineItems(e.id)}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'flex-end',
-                  marginLeft: '8px',
-                  cursor: hasLineItems ? 'pointer' : 'default',
-                  userSelect: 'none'
-                }}
-              >
-                <span
-                  className="mono"
-                  style={{
-                    fontWeight: 600,
-                    fontSize: '15px',
-                    color: '#5B8A72',
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  {e.currency} {parseFloat(e.total_amount).toFixed(2)}
-                </span>
-                {hasLineItems && (
-                  <span style={{ fontSize: '11px', color: '#8A8780', marginTop: '2px' }}>
-                    {isExpanded ? 'hide items ▲' : `${lineItems.length} items ▼`}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {hasLineItems && isExpanded && (
-              <div style={{
-                marginTop: '10px',
-                borderTop: '1px solid #E5E2DA',
-                paddingTop: '10px'
-              }}>
-                {lineItems.map((item, idx) => {
-                  const qty = item.quantity ?? 1
-                  const unitPrice = item.unit_price
-                  const total = item.total ?? (unitPrice ? qty * unitPrice : null)
-
-                  return (
-                    <div key={idx} style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'flex-start',
-                      marginBottom: '6px',
-                      fontSize: '13px'
-                    }}>
-                      <div style={{ flex: 1, color: '#1A1A1A' }}>
-                        <span>{item.name}</span>
-                        {unitPrice && qty !== 1 && (
-                          <span style={{ color: '#8A8780', marginLeft: '6px' }}>
-                            x{qty} @ {parseFloat(unitPrice).toFixed(2)}
-                          </span>
-                        )}
-                      </div>
-                      <span className="mono" style={{ color: '#5B8A72', marginLeft: '8px', whiteSpace: 'nowrap' }}>
-                        {total != null ? parseFloat(total).toFixed(2) : '—'}
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: '12px', marginTop: '10px', justifyContent: 'flex-end' }}>
-              <button
-                onClick={() => startEdit(e)}
-                style={{ background: 'none', border: 'none', color: '#5B8A72', fontSize: '12px', cursor: 'pointer', padding: 0 }}
-              >
-                Edit
-              </button>
-              <button
-                onClick={() => handleDelete(e)}
-                style={{ background: 'none', border: 'none', color: '#C0392B', fontSize: '12px', cursor: 'pointer', padding: 0 }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        )
-      })}
     </div>
   )
 }

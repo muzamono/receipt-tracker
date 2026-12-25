@@ -1,21 +1,75 @@
 import { useState, useEffect } from 'react'
 import client from '../api/client'
 
-const inputStyle = {
-  width: '100%',
-  padding: '12px',
-  border: '1px solid #E5E2DA',
-  borderRadius: '8px',
-  fontSize: '15px',
-  background: '#FFFFFF',
-  fontFamily: 'inherit'
+const PRESET_COLORS = [
+  '#7A9CC6', '#5B8A72', '#E8A33D', '#B07BAC',
+  '#C9715B', '#8C9A5B', '#6F8FA8', '#C4A24A',
+  '#6FA8A0', '#B8A1C9', '#9B9580', '#C9908E'
+]
+
+const textButton = {
+  border: 'none',
+  background: 'none',
+  minWidth: '44px',
+  height: '44px',
+  fontSize: '13px',
+  fontWeight: 600,
+  color: 'var(--ink)'
 }
 
-const PRESET_COLORS = [
-    '#5B8A72', '#6FA8A0', '#7A9CC6', '#B8A1C9',
-    '#A65D57', '#D4956B', '#C9A66B', '#D4B483',
-    '#9B9580', '#8A8780', '#6B9080', '#C9908E'
-  ]
+function failureMessage(err) {
+  const detail = err?.response?.data?.detail
+  return typeof detail === 'string' && detail ? detail : 'Something went wrong. Please try again.'
+}
+
+// Twelve preset colours plus the browser's own colour picker.
+// Defined outside Categories so it keeps its state while the parent re-renders.
+function ColorPicker({ value, onChange }) {
+  const isPreset = PRESET_COLORS.includes(value.toUpperCase())
+
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+      {PRESET_COLORS.map(color => (
+        <button
+          key={color}
+          type="button"
+          aria-label={`Colour ${color}`}
+          aria-pressed={value.toUpperCase() === color}
+          onClick={() => onChange(color)}
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '50%',
+            background: color,
+            border: value.toUpperCase() === color ? '3px solid var(--ink)' : '3px solid var(--card)',
+            boxShadow: '0 0 0 1px var(--border)'
+          }}
+        />
+      ))}
+      <label
+        aria-label="Custom colour"
+        style={{
+          position: 'relative',
+          width: '36px',
+          height: '36px',
+          borderRadius: '50%',
+          border: !isPreset ? '3px solid var(--ink)' : '3px solid var(--card)',
+          boxShadow: '0 0 0 1px var(--border)',
+          background: !isPreset ? value : 'conic-gradient(#E8A33D, #C9715B, #B07BAC, #7A9CC6, #5B8A72, #E8A33D)',
+          overflow: 'hidden',
+          cursor: 'pointer'
+        }}
+      >
+        <input
+          type="color"
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }}
+        />
+      </label>
+    </div>
+  )
+}
 
 export default function Categories() {
   const [categories, setCategories] = useState([])
@@ -36,153 +90,89 @@ export default function Categories() {
   function handleAdd(e) {
     e.preventDefault()
     if (!newName.trim()) return
-    client.post('/categories', { name: newName.trim(), color: newColor }).then(() => {
-      setNewName('')
-      setNewColor(PRESET_COLORS[0])
-      fetchCategories()
-    })
+    client
+      .post('/categories', { name: newName.trim(), color: newColor })
+      .then(() => {
+        setNewName('')
+        setNewColor(PRESET_COLORS[0])
+        fetchCategories()
+      })
+      .catch(err => alert(failureMessage(err)))
   }
 
-  function handleDelete(id) {
-    client.delete(`/categories/${id}`).then(fetchCategories)
+  function handleDelete(category) {
+    if (!window.confirm(`Delete the category "${category.name}"?`)) return
+    client
+      .delete(`/categories/${category.id}`)
+      .then(fetchCategories)
+      .catch(err => alert(failureMessage(err)))
   }
 
-  function startEdit(cat) {
-    setEditingId(cat.id)
-    setEditName(cat.name)
-    setEditColor(cat.color || PRESET_COLORS[0])
+  function startEdit(category) {
+    setEditingId(category.id)
+    setEditName(category.name)
+    setEditColor(category.color || PRESET_COLORS[0])
   }
 
   function handleUpdate(id) {
     if (!editName.trim()) return
-    client.put(`/categories/${id}`, { name: editName.trim(), color: editColor }).then(() => {
-      setEditingId(null)
-      fetchCategories()
-    })
-  }
-
-  function ColorPicker({ value, onChange }) {
-    const [localValue, setLocalValue] = useState(value)
-
-    function handleInput(e) {
-      setLocalValue(e.target.value)
-    }
-
-    function handleBlur() {
-      onChange(localValue)
-    }
-
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <input
-          type="color"
-          value={localValue}
-          onInput={handleInput}
-          onBlur={handleBlur}
-          style={{
-            width: '48px',
-            height: '48px',
-            border: '1px solid #E5E2DA',
-            borderRadius: '8px',
-            padding: '2px',
-            cursor: 'pointer'
-          }}
-        />
-        <span className="mono" style={{ fontSize: '13px', color: '#8A8780' }}>
-          {localValue}
-        </span>
-      </div>
-    )
+    client
+      .put(`/categories/${id}`, { name: editName.trim(), color: editColor })
+      .then(() => {
+        setEditingId(null)
+        fetchCategories()
+      })
+      .catch(err => alert(failureMessage(err)))
   }
 
   return (
-    <div>
-      <h2 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '12px', color: '#8A8780', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-        Categories
-      </h2>
+    <section className="panel">
+      <h2 className="section-label" style={{ marginBottom: '12px' }}>Categories</h2>
 
-      <form onSubmit={handleAdd} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px' }}>
+      <form onSubmit={handleAdd} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '8px' }}>
         <input
+          className="field"
+          aria-label="New category name"
           placeholder="New category name"
           value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          style={inputStyle}
+          onChange={e => setNewName(e.target.value)}
         />
         <ColorPicker value={newColor} onChange={setNewColor} />
-        <button type="submit" style={{
-          padding: '12px',
-          background: '#5B8A72',
-          color: '#FAFAF8',
-          border: 'none',
-          borderRadius: '8px',
-          fontSize: '15px',
-          fontWeight: 600
-        }}>
-          Add Category
+        <button type="submit" className="btn btn-ink" style={{ marginTop: '4px' }}>
+          Add category
         </button>
       </form>
 
       {categories.map(c => (
-        <div key={c.id} style={{
-          background: '#FFFFFF',
-          border: '1px solid #E5E2DA',
-          borderRadius: '10px',
-          padding: '12px 16px',
-          marginBottom: '8px'
-        }}>
+        <div key={c.id} style={{ borderTop: '1px solid var(--divider)', marginTop: '8px', paddingTop: '4px' }}>
           {editingId === c.id ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '10px 0' }}>
               <input
+                className="field"
+                aria-label="Category name"
                 value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                style={inputStyle}
+                onChange={e => setEditName(e.target.value)}
               />
               <ColorPicker value={editColor} onChange={setEditColor} />
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button
-                  onClick={() => handleUpdate(c.id)}
-                  style={{ background: 'none', border: 'none', color: '#5B8A72', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                >
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button type="button" className="btn btn-ink" style={{ flex: 1 }} onClick={() => handleUpdate(c.id)}>
                   Save
                 </button>
-                <button
-                  onClick={() => setEditingId(null)}
-                  style={{ background: 'none', border: 'none', color: '#8A8780', fontSize: '13px', cursor: 'pointer' }}
-                >
+                <button type="button" className="btn btn-outline" style={{ flex: 1 }} onClick={() => setEditingId(null)}>
                   Cancel
                 </button>
               </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <span style={{
-                  width: '14px',
-                  height: '14px',
-                  borderRadius: '50%',
-                  background: c.color || '#8A8780',
-                  display: 'inline-block'
-                }} />
-                <span style={{ fontSize: '14px' }}>{c.name}</span>
-              </div>
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button
-                  onClick={() => startEdit(c)}
-                  style={{ background: 'none', border: 'none', color: '#5B8A72', fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Edit
-                </button>
-                <button
-                  onClick={() => handleDelete(c.id)}
-                  style={{ background: 'none', border: 'none', color: '#C0392B', fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Delete
-                </button>
-              </div>
+            <div className="list-row" style={{ minHeight: '52px' }}>
+              <span className="dot" style={{ width: '14px', height: '14px', background: c.color || 'var(--faint)' }} />
+              <span style={{ flex: 1, minWidth: 0, fontSize: '15px' }}>{c.name}</span>
+              <button type="button" style={textButton} onClick={() => startEdit(c)}>Edit</button>
+              <button type="button" style={{ ...textButton, color: 'var(--danger)' }} onClick={() => handleDelete(c)}>Delete</button>
             </div>
           )}
         </div>
       ))}
-    </div>
+    </section>
   )
 }

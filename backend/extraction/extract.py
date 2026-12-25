@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Literal
 from dotenv import load_dotenv
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 import pillow_heif
 from pydantic import BaseModel, Field
 from google import genai
@@ -27,6 +27,48 @@ MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Pinned so the result does not depend on the installed SDK's default version
 API_VERSION = "v1beta"
 
+# Errors that mean the API could not be reached. httpx is optional here, so a
+# missing install can never break extraction.
+NETWORK_ERRORS: tuple = (ConnectionError, TimeoutError)
+try:
+    import httpx
+    NETWORK_ERRORS += (httpx.ConnectError, httpx.TimeoutException)
+except ImportError:
+    pass
+
+
+# ------------------------------------------------------------------
+# 0. Errors that carry a reason that is safe to show to the user
+# ------------------------------------------------------------------
+class ExtractionError(Exception):
+    """Extraction failed for a reason that can be shown to the user."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def describe_api_error(exc: Exception) -> str:
+    """Turn an error from the Gemini call into a short, specific reason."""
+    if isinstance(exc, NETWORK_ERRORS):
+        return "Could not reach the extraction service. Check the internet connection and try again."
+
+    code = getattr(exc, "code", None)
+    text = str(exc).lower()
+
+    if code in (401, 403) or "api key" in text:
+        return "The extraction service rejected the API key. Check GEMINI_API_KEY in .env."
+    if code == 404:
+        return "The configured Gemini model was not found. Check GEMINI_MODEL in .env."
+    if code == 429:
+        return "The extraction service rate limit or daily quota was reached. Try again later."
+    if code == 400:
+        return "The extraction service could not process this file. It may be too large or in an unsupported format."
+    if isinstance(code, int) and code >= 500:
+        return "The extraction service is temporarily overloaded or down. Try again in a minute."
+
+    return "The extraction service returned an unexpected error."
+
 
 # ------------------------------------------------------------------
 # 1. Output Schema Definition (Pydantic)
@@ -35,13 +77,20 @@ class LineItem(BaseModel):
     name: str = Field(description="Item name or description")
     quantity: Optional[float] = Field(default=1.0, description="Quantity purchased")
     unit_price: Optional[float] = Field(default=None, description="Price per individual unit")
-    total: float = Field(description="Total price for this line item")
+    total: Optional[float] = Field(
+        default=None, description="Total price for this line item. Null if it cannot be read."
+    )
 
 
 class ReceiptData(BaseModel):
+    is_receipt: bool = Field(
+        default=True, description="False if the image is not a receipt or invoice"
+    )
     merchant: Optional[str] = Field(default=None, description="Store or restaurant name")
     date: Optional[str] = Field(default=None, description="Transaction date in YYYY-MM-DD format")
-    total_amount: float = Field(description="Final total amount paid")
+    total_amount: Optional[float] = Field(
+        default=None, description="Final total amount paid. Null if it cannot be read."
+    )
     currency: str = Field(default="MYR", description="3-letter currency code (e.g. MYR, USD)")
     category: str = Field(
         description="One of: Food, Groceries, Transport, Shopping, Utilities, Healthcare, Other"
@@ -49,6 +98,14 @@ class ReceiptData(BaseModel):
     line_items: List[LineItem] = Field(default=[], description="List of purchased items")
     extraction_confidence: Literal["high", "medium", "low"] = Field(
         default="high", description="Confidence level of the extracted data"
+    )
+    issues: List[str] = Field(
+        default=[],
+        description=(
+            "Up to 3 short, specific problems that affected reading the receipt, "
+            "for example 'Total amount is cut off' or 'Item prices are blurry'. "
+            "Empty if everything was clear."
+        ),
     )
 
 
@@ -96,8 +153,13 @@ def extract_receipt(image_input: str | Path | bytes | Image.Image) -> dict:
     prompt = """
     Analyze this receipt and extract the requested fields.
     - Return ONLY valid information found on the receipt.
+    - Do not guess. If a value cannot be read, leave it null.
     - Normalize dates to YYYY-MM-DD.
     - Default currency to MYR if unclear.
+    - Set is_receipt to false if the image is not a receipt or invoice.
+    - In issues, list up to 3 short, specific problems that affected reading
+      (for example "Total amount is cut off", "Item prices are blurry",
+      "Date not visible"). Leave issues empty if everything was clear.
     """
 
     # Detect PDF by magic bytes or file extension
@@ -107,25 +169,50 @@ def extract_receipt(image_input: str | Path | bytes | Image.Image) -> dict:
     elif isinstance(image_input, bytes):
         is_pdf = image_input[:4] == b'%PDF'
 
-    if is_pdf:
-        pdf_bytes = image_input if isinstance(image_input, bytes) else Path(image_input).read_bytes()
-        content_part = types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
-    else:
-        processed_img = prepare_image(image_input)
-        content_part = processed_img
+    try:
+        if is_pdf:
+            pdf_bytes = image_input if isinstance(image_input, bytes) else Path(image_input).read_bytes()
+            content_part = types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
+        else:
+            content_part = prepare_image(image_input)
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ExtractionError(
+            "The file could not be opened as an image or PDF. "
+            "It may be corrupted or an unsupported format."
+        ) from exc
 
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=[content_part, prompt],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=ReceiptData,
-            temperature=0.1,
-        ),
-    )
+    try:
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=[content_part, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=ReceiptData,
+                temperature=0.1,
+            ),
+        )
+    except Exception as exc:
+        raise ExtractionError(describe_api_error(exc)) from exc
 
-    parsed_data: ReceiptData = response.parsed
-    return parsed_data.model_dump()
+    parsed: Optional[ReceiptData] = response.parsed
+    if parsed is None:
+        raise ExtractionError(
+            "The extraction service returned a response that could not be read. "
+            "Try again or use a clearer photo."
+        )
+
+    data = parsed.model_dump()
+    issues = [i.strip() for i in (data.get("issues") or []) if i and i.strip()][:3]
+    data["issues"] = issues
+
+    if not parsed.is_receipt:
+        raise ExtractionError("The image does not look like a receipt or invoice.")
+
+    if parsed.total_amount is None:
+        notes = f" Notes: {'; '.join(issues[:2])}" if issues else ""
+        raise ExtractionError(f"The total amount could not be found on the receipt.{notes}")
+
+    return data
 
 # ------------------------------------------------------------------
 # 4. Command Line Interface Execution
@@ -138,5 +225,9 @@ if __name__ == "__main__":
         sys.exit(1)
 
     image_path = sys.argv[1]
-    result = extract_receipt(image_path)
+    try:
+        result = extract_receipt(image_path)
+    except ExtractionError as exc:
+        print(f"Extraction failed: {exc.reason}")
+        sys.exit(1)
     print(json.dumps(result, indent=2))

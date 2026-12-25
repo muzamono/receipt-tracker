@@ -1,59 +1,63 @@
-import { BrowserRouter, Routes, Route, NavLink } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import Dashboard from './pages/Dashboard'
 import Expenses from './pages/Expenses'
 import Settings from './pages/Settings'
-import MonthlyDetail from './pages/MonthlyDetail'
+import Analysis from './pages/Analysis'
+
+const NAV_ITEMS = [
+  { to: '/', label: 'Dashboard', end: true },
+  { to: '/expenses', label: 'Expenses' },
+  { to: '/settings', label: 'Settings' }
+]
+
+function AddButton() {
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  // Only the Dashboard and Expenses pages get the add button
+  if (location.pathname !== '/' && location.pathname !== '/expenses') return null
+
+  function handleClick() {
+    // Keep the month the person is looking at when jumping to the Expenses page
+    const params = new URLSearchParams(location.pathname === '/expenses' ? location.search : '')
+    params.set('add', '1')
+    navigate(`/expenses?${params.toString()}`)
+  }
+
+  return (
+    <button className="fab" aria-label="Add expense" onClick={handleClick}>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#E8A33D" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+        <path d="M12 5v14M5 12h14" />
+      </svg>
+    </button>
+  )
+}
 
 export default function App() {
   return (
     <BrowserRouter>
-      <header style={{
-        padding: '20px 16px 12px',
-        borderBottom: '1px solid #E5E2DA'
-      }}>
-        <h1 style={{ fontSize: '20px', fontWeight: 600, letterSpacing: '-0.01em' }}>
-          kira-kira
-        </h1>
+      <header className="app-header">
+        <h1>kira-kira</h1>
       </header>
 
-      <main style={{ flex: 1, padding: '16px' }}>
+      <main className="app-main">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/expenses" element={<Expenses />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/monthly" element={<MonthlyDetail />} />
+          <Route path="/monthly" element={<Analysis />} />
         </Routes>
       </main>
 
-      <nav style={{
-        position: 'fixed',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        maxWidth: '480px',
-        margin: '0 auto',
-        display: 'flex',
-        borderTop: '1px solid #E5E2DA',
-        background: '#FAFAF8'
-      }}>
-        {[
-          { to: '/', label: 'Dashboard' },
-          { to: '/expenses', label: 'Expenses' },
-          { to: '/settings', label: 'Settings' }
-        ].map(item => (
+      <AddButton />
+
+      <nav className="bottom-nav">
+        {NAV_ITEMS.map(item => (
           <NavLink
             key={item.to}
             to={item.to}
-            style={({ isActive }) => ({
-              flex: 1,
-              textAlign: 'center',
-              padding: '14px 0',
-              textDecoration: 'none',
-              fontSize: '13px',
-              fontWeight: 500,
-              color: isActive ? '#5B8A72' : '#8A8780',
-              borderTop: isActive ? '2px solid #5B8A72' : '2px solid transparent'
-            })}
+            end={item.end}
+            className={({ isActive }) => (isActive ? 'active' : '')}
           >
             {item.label}
           </NavLink>

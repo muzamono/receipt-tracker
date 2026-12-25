@@ -39,6 +39,7 @@ class Receipt(Base):
     file_path = Column(Text)
     raw_ai_response = Column(JSONB)
     status = Column(Text, default="pending")
+    file_hash = Column(Text, index=True)
 
 
 class Expense(Base):

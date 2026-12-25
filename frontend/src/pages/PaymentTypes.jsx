@@ -1,14 +1,19 @@
 import { useState, useEffect } from 'react'
 import client from '../api/client'
 
-const inputStyle = {
-  width: '100%',
-  padding: '12px',
-  border: '1px solid #E5E2DA',
-  borderRadius: '8px',
-  fontSize: '15px',
-  background: '#FFFFFF',
-  fontFamily: 'inherit'
+const textButton = {
+  border: 'none',
+  background: 'none',
+  minWidth: '44px',
+  height: '44px',
+  fontSize: '13px',
+  fontWeight: 600,
+  color: 'var(--ink)'
+}
+
+function failureMessage(err) {
+  const detail = err?.response?.data?.detail
+  return typeof detail === 'string' && detail ? detail : 'Something went wrong. Please try again.'
 }
 
 export default function PaymentTypes() {
@@ -28,108 +33,78 @@ export default function PaymentTypes() {
   function handleAdd(e) {
     e.preventDefault()
     if (!newName.trim()) return
-    client.post('/payment-types', { name: newName.trim() }).then(() => {
-      setNewName('')
-      fetchPaymentTypes()
-    })
+    client
+      .post('/payment-types', { name: newName.trim() })
+      .then(() => {
+        setNewName('')
+        fetchPaymentTypes()
+      })
+      .catch(err => alert(failureMessage(err)))
   }
 
-  function handleDelete(id) {
-    client.delete(`/payment-types/${id}`).then(fetchPaymentTypes)
+  function handleDelete(paymentType) {
+    if (!window.confirm(`Delete the payment type "${paymentType.name}"?`)) return
+    client
+      .delete(`/payment-types/${paymentType.id}`)
+      .then(fetchPaymentTypes)
+      .catch(err => alert(failureMessage(err)))
   }
 
-  function startEdit(pt) {
-    setEditingId(pt.id)
-    setEditName(pt.name)
+  function startEdit(paymentType) {
+    setEditingId(paymentType.id)
+    setEditName(paymentType.name)
   }
 
   function handleUpdate(id) {
     if (!editName.trim()) return
-    client.put(`/payment-types/${id}`, { name: editName.trim() }).then(() => {
-      setEditingId(null)
-      fetchPaymentTypes()
-    })
+    client
+      .put(`/payment-types/${id}`, { name: editName.trim() })
+      .then(() => {
+        setEditingId(null)
+        fetchPaymentTypes()
+      })
+      .catch(err => alert(failureMessage(err)))
   }
 
   return (
-    <div>
-      <h2 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '12px', color: '#8A8780', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-        Payment Types
-      </h2>
+    <section className="panel">
+      <h2 className="section-label" style={{ marginBottom: '12px' }}>Payment types</h2>
 
-      <form onSubmit={handleAdd} style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+      <form onSubmit={handleAdd} style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
         <input
+          className="field"
+          aria-label="New payment type"
           placeholder="New payment type"
           value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          style={{ ...inputStyle, flex: 1 }}
+          onChange={e => setNewName(e.target.value)}
+          style={{ flex: 1, minWidth: 0 }}
         />
-        <button type="submit" style={{
-          padding: '12px 16px',
-          background: '#5B8A72',
-          color: '#FAFAF8',
-          border: 'none',
-          borderRadius: '8px',
-          fontSize: '15px',
-          fontWeight: 600
-        }}>
-          Add
-        </button>
+        <button type="submit" className="btn btn-ink" style={{ flex: 'none' }}>Add</button>
       </form>
 
       {paymentTypes.map(pt => (
-        <div key={pt.id} style={{
-          background: '#FFFFFF',
-          border: '1px solid #E5E2DA',
-          borderRadius: '10px',
-          padding: '12px 16px',
-          marginBottom: '8px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '8px'
-        }}>
+        <div key={pt.id} style={{ borderTop: '1px solid var(--divider)', marginTop: '8px', paddingTop: '4px' }}>
           {editingId === pt.id ? (
-            <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minHeight: '52px' }}>
               <input
+                className="field"
+                aria-label="Payment type name"
                 value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                style={{ ...inputStyle, flex: 1, padding: '8px' }}
+                onChange={e => setEditName(e.target.value)}
+                style={{ flex: 1, minWidth: 0, height: '44px' }}
               />
-              <button
-                onClick={() => handleUpdate(pt.id)}
-                style={{ background: 'none', border: 'none', color: '#5B8A72', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Save
-              </button>
-              <button
-                onClick={() => setEditingId(null)}
-                style={{ background: 'none', border: 'none', color: '#8A8780', fontSize: '13px', cursor: 'pointer' }}
-              >
-                Cancel
-              </button>
-            </>
+              <button type="button" style={textButton} onClick={() => handleUpdate(pt.id)}>Save</button>
+              <button type="button" style={{ ...textButton, color: 'var(--muted)', fontWeight: 500 }} onClick={() => setEditingId(null)}>Cancel</button>
+            </div>
           ) : (
-            <>
-              <span style={{ fontSize: '14px' }}>{pt.name}</span>
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button
-                  onClick={() => startEdit(pt)}
-                  style={{ background: 'none', border: 'none', color: '#5B8A72', fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Edit
-                </button>
-                <button
-                  onClick={() => handleDelete(pt.id)}
-                  style={{ background: 'none', border: 'none', color: '#C0392B', fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Delete
-                </button>
-              </div>
-            </>
+            <div className="list-row" style={{ minHeight: '52px' }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: '15px' }}>{pt.name}</span>
+              <button type="button" style={textButton} onClick={() => startEdit(pt)}>Edit</button>
+              <button type="button" style={{ ...textButton, color: 'var(--danger)' }} onClick={() => handleDelete(pt)}>Delete</button>
+            </div>
           )}
         </div>
       ))}
-    </div>
+    </section>
   )
 }

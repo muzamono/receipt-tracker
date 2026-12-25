@@ -15,19 +15,22 @@ const client = axios.create({
   }
 })
 
-export function uploadReceipt(file) {
+// allowDuplicate: skip the "this exact photo is already saved" check
+export function uploadReceipt(file, allowDuplicate = false) {
   const formData = new FormData()
   formData.append('file', file)
   return client.post('/receipts/upload', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
+    headers: { 'Content-Type': 'multipart/form-data' },
+    params: allowDuplicate ? { allow_duplicate: true } : undefined
   })
 }
 
-export function extractReceipt(file) {
+export function extractReceipt(file, allowDuplicate = false) {
   const formData = new FormData()
   formData.append('file', file)
   return client.post('/receipts/extract', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
+    headers: { 'Content-Type': 'multipart/form-data' },
+    params: allowDuplicate ? { allow_duplicate: true } : undefined
   })
 }
 

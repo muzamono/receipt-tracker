@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import client from '../api/client'
-import MonthPicker from '../components/MonthPicker'
+import MonthNav from '../components/MonthNav'
+import { GROUP_MODES, groupExpenses, topWithOther, percentLabel } from '../../src/utils/grouping'
+
+const FALLBACK_COLOR = '#A9A69E'
 
 export default function Dashboard() {
   const navigate = useNavigate()
@@ -10,6 +13,8 @@ export default function Dashboard() {
   const [categories, setCategories] = useState([])
   const [itemQuery, setItemQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [paymentTypes, setPaymentTypes] = useState([])
+  const [groupMode, setGroupMode] = useState('category')
   const [itemResult, setItemResult] = useState(null)
   const [itemLoading, setItemLoading] = useState(false)
 
@@ -20,6 +25,7 @@ export default function Dashboard() {
   useEffect(() => {
     client.get('/expenses').then(res => setExpenses(res.data))
     client.get('/categories').then(res => setCategories(res.data))
+    client.get('/payment-types').then(res => setPaymentTypes(res.data))
   }, [])
 
   // Wait briefly after typing stops before searching
@@ -58,167 +64,207 @@ export default function Dashboard() {
 
   const total = filtered.reduce((sum, e) => sum + parseFloat(e.total_amount), 0)
 
-  const byCategory = {}
-  filtered.forEach(e => {
-    const cat = e.category_id || 'Uncategorized'
-    byCategory[cat] = (byCategory[cat] || 0) + parseFloat(e.total_amount)
-  })
+  // Rows for the list, and a shorter version (top 4 plus "Other") for the bar and legend
+  const groupRows = groupExpenses(filtered, groupMode, categories, paymentTypes)
+  const barRows = topWithOther(groupRows, 4)
 
-  const categoryName = (id) => {
-    if (id === 'Uncategorized') return 'Uncategorized'
-    const found = categories.find(c => c.id === parseInt(id))
-    return found ? found.name : 'Unknown'
+  // Latest three expenses of the month
+  const recent = [...filtered]
+    .sort((a, b) => (b.expense_date.localeCompare(a.expense_date)) || (b.id - a.id))
+    .slice(0, 3)
+
+  function categoryOf(expense) {
+    return categories.find(c => c.id === expense.category_id)
   }
 
   const isSearching = itemQuery.trim() !== ''
   const monthLabel = new Date(year, month).toLocaleString('en-US', { month: 'long', year: 'numeric' })
+  const shortDate = iso => new Date(iso + 'T00:00:00').toLocaleString('en-GB', { day: 'numeric', month: 'short' })
 
   return (
-    <div>
-      <div style={{
-        background: '#1A1A1A',
-        color: '#FAFAF8',
-        borderRadius: '12px',
-        padding: '20px 20px 24px',
-        marginBottom: '20px'
-      }}>
-        <div style={{ marginBottom: '12px' }}>
-          <MonthPicker year={year} month={month} onChange={handleMonthChange} dark />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <section className="hero-card">
+        <MonthNav year={year} month={month} onChange={handleMonthChange} dark />
+
+        <div>
+          <div className="hero-label">Spent this month</div>
+          <div className="hero-amount mono">RM {total.toFixed(2)}</div>
         </div>
-        <div onClick={() => navigate(`/monthly?year=${year}&month=${month}`)} style={{ cursor: 'pointer' }}>
-          <p className="mono" style={{ fontSize: '32px', fontWeight: 600 }}>
-            RM {total.toFixed(2)}
-          </p>
-          <p style={{ fontSize: '12px', color: '#8A8780', marginTop: '8px' }}>
-            {filtered.length} transaction{filtered.length !== 1 ? 's' : ''} · Tap for breakdown
-          </p>
+
+        {total > 0 && (
+          <>
+            <div className="hero-bar" aria-hidden="true">
+              {barRows.map(row => (
+                <div key={row.key} style={{ flex: row.amount, background: row.color }} />
+              ))}
+            </div>
+            <div className="legend">
+              {barRows.map(row => (
+                <span key={row.key}>
+                  <span className="dot" style={{ background: row.color }} />
+                  {row.name} <b>{percentLabel(row.amount, total)}</b>
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+
+        <div className="hero-foot">
+          <span>{filtered.length} transaction{filtered.length !== 1 ? 's' : ''}</span>
+          <button
+            type="button"
+            className="link"
+            onClick={() => navigate(`/monthly?year=${year}&month=${month}`)}
+            style={{ border: 'none', background: 'none', font: 'inherit', padding: 0 }}
+          >
+            Analysis →
+          </button>
         </div>
-      </div>
+      </section>
 
       {/* Item search */}
-      <div style={{ marginBottom: '20px' }}>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+      <div>
+        <label className="field-search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B6862" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
+          </svg>
           <input
+            aria-label="Search an item"
             value={itemQuery}
             onChange={e => setItemQuery(e.target.value)}
-            placeholder="Search an item (e.g. milk)"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              padding: '12px',
-              border: '1px solid #E5E2DA',
-              borderRadius: '8px',
-              fontSize: '15px',
-              background: '#FFFFFF',
-              fontFamily: 'inherit'
-            }}
+            placeholder="Search an item, e.g. milk"
           />
           {isSearching && (
             <button
+              type="button"
               onClick={() => setItemQuery('')}
-              style={{
-                background: 'none',
-                border: '1px solid #E5E2DA',
-                borderRadius: '8px',
-                padding: '10px 12px',
-                fontSize: '13px',
-                color: '#1A1A1A',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap'
-              }}
+              aria-label="Clear search"
+              style={{ border: 'none', background: 'none', fontSize: '20px', color: 'var(--muted)', width: '32px', height: '32px' }}
             >
-              Clear
+              ×
             </button>
           )}
-        </div>
-        <p style={{ fontSize: '11px', color: '#8A8780', marginTop: '6px' }}>
+        </label>
+        <p className="muted" style={{ fontSize: '11px', marginTop: '6px', padding: '0 4px' }}>
           Searches expenses saved with an item breakdown.
         </p>
       </div>
 
       {isSearching ? (
-        <>
-          {itemLoading && (
-            <p style={{ color: '#8A8780', fontSize: '14px' }}>Searching...</p>
-          )}
+        <section>
+          {itemLoading && <p className="muted" style={{ fontSize: '14px' }}>Searching...</p>}
 
           {!itemLoading && itemResult && itemResult.count === 0 && (
-            <p style={{ color: '#8A8780', fontSize: '14px' }}>
+            <p className="muted" style={{ fontSize: '14px' }}>
               No items matching "{itemResult.name}" in {monthLabel}.
             </p>
           )}
 
           {!itemLoading && itemResult && itemResult.count > 0 && (
             <>
-              <div style={{
-                background: '#FFFFFF',
-                border: '1px solid #E5E2DA',
-                borderRadius: '10px',
-                padding: '14px 16px',
-                marginBottom: '16px'
-              }}>
-                <p style={{ fontSize: '12px', color: '#8A8780', marginBottom: '4px' }}>
+              <div className="mini-card" style={{ marginBottom: '12px' }}>
+                <p className="muted" style={{ fontSize: '12px', marginBottom: '4px' }}>
                   Spent on "{itemResult.name}" in {monthLabel}
                 </p>
-                <p className="mono" style={{ fontSize: '24px', fontWeight: 600, color: '#5B8A72' }}>
+                <p className="mono" style={{ fontSize: '26px', fontWeight: 600 }}>
                   RM {itemResult.total_spent.toFixed(2)}
                 </p>
-                <p style={{ fontSize: '12px', color: '#8A8780', marginTop: '6px' }}>
+                <p className="muted" style={{ fontSize: '12px', marginTop: '6px' }}>
                   {itemResult.count} purchase{itemResult.count !== 1 ? 's' : ''} · quantity {itemResult.total_quantity}
                 </p>
               </div>
 
               {itemResult.items.map(item => (
-                <div key={item.id} style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'flex-start',
-                  padding: '12px 0',
-                  borderBottom: '1px dashed #E5E2DA'
-                }}>
+                <div key={item.id} className="list-row" style={{ minHeight: '56px', borderBottom: '1px solid var(--divider)' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontSize: '14px' }}>
+                    <div style={{ fontSize: '15px', fontWeight: 500 }}>
                       {item.name}
-                      {item.quantity !== 1 && (
-                        <span style={{ color: '#8A8780', marginLeft: '6px' }}>x{item.quantity}</span>
-                      )}
-                    </p>
-                    <p style={{ fontSize: '12px', color: '#8A8780', marginTop: '2px' }}>
-                      {item.merchant || 'Unnamed'} ·{' '}
-                      <span className="mono">{item.expense_date}</span>
-                    </p>
+                      {item.quantity !== 1 && <span className="muted" style={{ marginLeft: '6px', fontWeight: 400 }}>x{item.quantity}</span>}
+                    </div>
+                    <div className="muted" style={{ fontSize: '12px' }}>
+                      {item.merchant || 'Unnamed'} · {shortDate(item.expense_date)}
+                    </div>
                   </div>
-                  <span className="mono" style={{ fontSize: '14px', fontWeight: 500, marginLeft: '8px', whiteSpace: 'nowrap' }}>
-                    RM {item.total.toFixed(2)}
+                  <span className="mono" style={{ fontSize: '15px', fontWeight: 500 }}>
+                    {item.total.toFixed(2)}
                   </span>
                 </div>
               ))}
             </>
           )}
-        </>
+        </section>
       ) : (
         <>
-          <h2 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '12px', color: '#8A8780', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            By Category
-          </h2>
-
-          {Object.entries(byCategory).length === 0 && (
-            <p style={{ color: '#8A8780', fontSize: '14px' }}>No expenses logged this month.</p>
-          )}
-
-          {Object.entries(byCategory).map(([cat, amount]) => (
-            <div key={cat} style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              padding: '12px 0',
-              borderBottom: '1px dashed #E5E2DA'
-            }}>
-              <span style={{ fontSize: '14px' }}>{categoryName(cat)}</span>
-              <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>
-                RM {amount.toFixed(2)}
-              </span>
+          <section>
+            <div className="seg" role="tablist" aria-label="Group spending by" style={{ marginBottom: '8px' }}>
+              {GROUP_MODES.map(m => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={groupMode === m.id}
+                  className={groupMode === m.id ? 'active' : ''}
+                  onClick={() => setGroupMode(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
-          ))}
+
+            {groupRows.length === 0 && (
+              <p className="muted" style={{ fontSize: '14px', padding: '12px 0' }}>No expenses logged this month.</p>
+            )}
+
+            {groupRows.map(row => (
+              <div key={row.key} className="list-row" style={{ padding: '12px 0', borderBottom: '1px dashed var(--border)' }}>
+                <span className="dot" style={{ background: row.color }} />
+                <span style={{ flex: 1, minWidth: 0, fontSize: '15px' }}>
+                  {row.name}
+                  {groupMode !== 'category' && (
+                    <span className="muted" style={{ fontSize: '12px', marginLeft: '8px' }}>
+                      {row.count}×
+                    </span>
+                  )}
+                </span>
+                <span className="mono" style={{ textAlign: 'right', fontSize: '15px', fontWeight: 500 }}>
+                  RM {row.amount.toFixed(2)}
+                </span>
+              </div>
+            ))}
+          </section>
+
+          {recent.length > 0 && (
+            <section>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <h2 className="section-label">Recent</h2>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/expenses?year=${year}&month=${month}`)}
+                  style={{ border: 'none', background: 'none', fontSize: '13px', fontWeight: 500, color: 'var(--ink)', padding: '8px 0' }}
+                >
+                  See all
+                </button>
+              </div>
+
+              {recent.map(e => {
+                const category = categoryOf(e)
+                return (
+                  <div key={e.id} className="list-row" style={{ minHeight: '56px', borderBottom: '1px solid var(--divider)' }}>
+                    <span className="dot" style={{ background: category?.color || FALLBACK_COLOR }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '15px', fontWeight: 500 }}>{e.merchant || 'Unnamed'}</div>
+                      <div className="muted" style={{ fontSize: '12px' }}>
+                        {category?.name || 'Uncategorized'} · {shortDate(e.expense_date)}
+                      </div>
+                    </div>
+                    <span className="mono" style={{ fontSize: '15px', fontWeight: 500 }}>
+                      {parseFloat(e.total_amount).toFixed(2)}
+                    </span>
+                  </div>
+                )
+              })}
+            </section>
+          )}
         </>
       )}
     </div>
