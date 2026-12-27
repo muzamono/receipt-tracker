@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { monthLong } from '../utils/dates'
 
 const monthStyle = {
   background: 'none',
@@ -37,13 +38,12 @@ export default function MonthPicker({ year, month, onChange, dark }) {
     }
   }
 
-  const label = new Date(year, month).toLocaleString('en-US', { month: 'long', year: 'numeric' })
-  const arrowColor = '#8A8780'
+  const label = monthLong(year, month)
+  const arrowColor = 'var(--faint)'
   const monthValue = `${year}-${String(month + 1).padStart(2, '0')}`
 
-  const pillStyle = dark
-    ? { background: 'rgba(255,255,255,0.08)', color: '#FAFAF8', border: '1px solid rgba(255,255,255,0.15)' }
-    : { background: '#FFFFFF', color: '#1A1A1A', border: '1px solid #E5E2DA' }
+  // Theme comes from CSS variables, so no dark prop needed here.
+  const pillStyle = { background: 'var(--card)', color: 'var(--ink)', border: '1px solid var(--border)' }
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

@@ -15,6 +15,28 @@ const client = axios.create({
   }
 })
 
+// Attach the stored auth token to every request.
+client.interceptors.request.use((config) => {
+  const token = localStorage.getItem('kira_token')
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+
+// On 401 from a protected endpoint: drop the token and go to the login screen.
+// Login/register failures are left alone so the form can show the error instead.
+client.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status
+    const url = error?.config?.url || ''
+    if (status === 401 && !url.startsWith('/auth/')) {
+      localStorage.removeItem('kira_token')
+      window.location.assign('/login')
+    }
+    return Promise.reject(error)
+  }
+)
+
 // allowDuplicate: skip the "this exact photo is already saved" check
 export function uploadReceipt(file, allowDuplicate = false) {
   const formData = new FormData()

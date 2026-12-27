@@ -7,6 +7,19 @@ from sqlalchemy.sql import func
 from database import Base
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    email = Column(Text, nullable=False, unique=True)
+    password_hash = Column(Text, nullable=True)  # None for dev-seed accounts
+    display_name = Column(Text)
+    currency = Column(Text, default="MYR")
+    language = Column(Text, default="en")
+    theme = Column(Text, default="system")
+    created_at = Column(TIMESTAMP, server_default=func.now())
+
+
 def _to_decimal(value):
     if value is None or value == "":
         return None
@@ -17,6 +30,7 @@ class Category(Base):
     __tablename__ = "categories"
 
     id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     name = Column(Text, nullable=False, unique=True)
     created_at = Column(TIMESTAMP, server_default=func.now())
     color = Column(Text, default="#8A8780")
@@ -26,6 +40,7 @@ class PaymentType(Base):
     __tablename__ = "payment_types"
 
     id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     name = Column(Text, nullable=False, unique=True)
     created_at = Column(TIMESTAMP, server_default=func.now())
 
@@ -34,6 +49,7 @@ class Receipt(Base):
     __tablename__ = "receipts"
 
     id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     uploaded_at = Column(TIMESTAMP, server_default=func.now())
     file_name = Column(Text)
     file_path = Column(Text)
@@ -46,11 +62,14 @@ class Expense(Base):
     __tablename__ = "expenses"
 
     id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     receipt_id = Column(Integer, ForeignKey("receipts.id", ondelete="SET NULL"), nullable=True)
     merchant = Column(Text)
     expense_date = Column(Date)
     total_amount = Column(Numeric(10, 2), nullable=False)
     currency = Column(Text, default="MYR")
+    # Exchange rate to the user's display currency at entry time (NULL for same-currency).
+    rate_snapshot = Column(Numeric(14, 6), nullable=True)
     category_id = Column(Integer, ForeignKey("categories.id"))
     payment_type_id = Column(Integer, ForeignKey("payment_types.id"))
     notes = Column(Text)
@@ -120,3 +139,13 @@ class ExpenseItem(Base):
     unit_price = Column(Numeric(10, 2))
     total = Column(Numeric(10, 2), nullable=False)
     position = Column(Integer, nullable=False, default=0)
+
+
+class ExchangeRate(Base):
+    """Cached exchange rates: one row per base currency, refreshed at most daily."""
+    __tablename__ = "exchange_rates"
+
+    id = Column(Integer, primary_key=True)
+    base_currency = Column(Text, nullable=False, unique=True)
+    rates = Column(JSONB)  # {code: rate-to-MYR} for that base; MYR itself is always 1
+    fetched_at = Column(TIMESTAMP, server_default=func.now())

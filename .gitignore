@@ -18,3 +18,7 @@ frontend/.vite/
 
 # Sample data
 /data/
+# Runtime logs and local DB backups (never commit)
+backend/*.log
+backup_err.txt
+db_backup_*.sql

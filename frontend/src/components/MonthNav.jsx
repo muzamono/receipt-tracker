@@ -1,4 +1,6 @@
 import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+import { monthLong } from '../utils/dates'
 
 const pad = n => String(n).padStart(2, '0')
 
@@ -6,6 +8,7 @@ const pad = n => String(n).padStart(2, '0')
 // browser's own month picker. `month` is 0-indexed (JavaScript convention).
 export default function MonthNav({ year, month, onChange, dark = false }) {
   const inputRef = useRef(null)
+  const { t } = useTranslation()
 
   function step(delta) {
     const d = new Date(year, month + delta, 1)
@@ -27,11 +30,11 @@ export default function MonthNav({ year, month, onChange, dark = false }) {
     if (y && m) onChange(y, m - 1)
   }
 
-  const label = new Date(year, month, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
+  const label = monthLong(year, month)
 
   return (
     <div className={`month-nav${dark ? ' dark' : ''}`}>
-      <button type="button" aria-label="Previous month" onClick={() => step(-1)}>‹</button>
+      <button type="button" aria-label={t('monthNav.prevMonth')} onClick={() => step(-1)}>‹</button>
       <button type="button" className="month-label" onClick={openPicker}>
         {label}{dark ? ' ▾' : ''}
       </button>
@@ -44,7 +47,7 @@ export default function MonthNav({ year, month, onChange, dark = false }) {
         tabIndex={-1}
         aria-hidden="true"
       />
-      <button type="button" aria-label="Next month" onClick={() => step(1)}>›</button>
+      <button type="button" aria-label={t('monthNav.nextMonth')} onClick={() => step(1)}>›</button>
     </div>
   )
 }

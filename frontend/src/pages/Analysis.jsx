@@ -1,21 +1,25 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Cell,
   PieChart, Pie
 } from 'recharts'
 import client from '../api/client'
+import { useMoney } from '../utils/money'
+import { monthLong, monthShort } from '../utils/dates'
 import { GROUP_MODES, groupExpenses, percentLabel, OTHER_COLOR } from '../utils/grouping'
 
 const pad = n => String(n).padStart(2, '0')
 const keyOf = (y, m) => `${y}-${pad(m + 1)}` // m is 0-indexed
 
-const PRESETS = [
-  { id: '6', label: '6 months' },
-  { id: '12', label: '12 months' },
-  { id: 'year', label: 'This year' },
-  { id: 'custom', label: 'Custom' }
-]
+const PRESET_IDS = ['6', '12', 'year', 'custom']
+const PRESET_KEYS = {
+  '6': 'analysis.preset6',
+  '12': 'analysis.preset12',
+  year: 'analysis.presetYear',
+  custom: 'analysis.presetCustom'
+}
 
 // Every month key from `from` to `to` inclusive, as 'YYYY-MM'
 function monthsBetween(from, to) {
@@ -34,7 +38,7 @@ function monthsBetween(from, to) {
 
 function monthName(key, long = true) {
   const [y, m] = key.split('-').map(Number)
-  return new Date(y, m - 1, 1).toLocaleString('en-US', long ? { month: 'long', year: 'numeric' } : { month: 'short' })
+  return long ? monthLong(y, m - 1) : monthShort(key)
 }
 
 function previousKey(key) {
@@ -46,9 +50,14 @@ function previousKey(key) {
 export default function Analysis() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const { t } = useTranslation()
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
   const [paymentTypes, setPaymentTypes] = useState([])
+
+  // Convert all amounts to the user's display currency before any aggregation
+  const money = useMoney(expenses)
+  const allExpenses = money.converted(expenses)
 
   const now = new Date()
   const currentKey = keyOf(now.getFullYear(), now.getMonth())
@@ -87,12 +96,12 @@ export default function Analysis() {
 
   const byMonth = useMemo(() => {
     const map = {}
-    for (const e of expenses) {
+    for (const e of allExpenses) {
       const key = e.expense_date.slice(0, 7)
       ;(map[key] = map[key] || []).push(e)
     }
     return map
-  }, [expenses])
+  }, [allExpenses])
 
   const monthTotal = key => (byMonth[key] || []).reduce((s, e) => s + parseFloat(e.total_amount), 0)
 
@@ -143,34 +152,34 @@ export default function Analysis() {
           onClick={() => navigate('/')}
           style={{ border: 'none', background: 'none', fontSize: '14px', fontWeight: 500, color: 'var(--muted)', height: '44px', padding: '0 4px' }}
         >
-          ‹ Dashboard
+          {t('analysis.backToDashboard')}
         </button>
-        <h2 style={{ fontSize: '18px', fontWeight: 600 }}>Analysis</h2>
+        <h2 style={{ fontSize: '18px', fontWeight: 600 }}>{t('analysis.title')}</h2>
         <span style={{ width: '88px' }} />
       </div>
 
       {/* Range */}
-      <div className="chip-row" role="tablist" aria-label="Range">
-        {PRESETS.map(p => (
+      <div className="chip-row" role="tablist" aria-label={t('analysis.rangeAria')}>
+        {PRESET_IDS.map(id => (
           <button
-            key={p.id}
+            key={id}
             type="button"
             role="tab"
-            aria-selected={preset === p.id}
-            className={`chip${preset === p.id ? ' active' : ''}`}
-            onClick={() => setPreset(p.id)}
+            aria-selected={preset === id}
+            className={`chip${preset === id ? ' active' : ''}`}
+            onClick={() => setPreset(id)}
           >
-            {p.label}
+            {t(PRESET_KEYS[id])}
           </button>
         ))}
       </div>
 
       {preset === 'custom' && (
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <input className="field" type="month" aria-label="From month" value={customFrom} max={customTo}
+          <input className="field" type="month" aria-label={t('analysis.fromMonth')} value={customFrom} max={customTo}
             onChange={e => e.target.value && setCustomFrom(e.target.value)} />
-          <span className="muted">to</span>
-          <input className="field" type="month" aria-label="To month" value={customTo} min={customFrom}
+          <span className="muted">{t('analysis.toWord')}</span>
+          <input className="field" type="month" aria-label={t('analysis.toMonth')} value={customTo} min={customFrom}
             onChange={e => e.target.value && setCustomTo(e.target.value)} />
         </div>
       )}
@@ -178,12 +187,12 @@ export default function Analysis() {
       {/* Summary */}
       <div className="stat-row">
         <div className="stat">
-          <div className="label">Average / month</div>
-          <div className="value mono">RM {average.toFixed(0)}</div>
+          <div className="label">{t('analysis.averagePerMonth')}</div>
+          <div className="value mono">{money.symbol} {average.toFixed(0)}</div>
         </div>
         <div className="stat">
-          <div className="label">Highest month</div>
-          <div className="value mono">RM {monthTotal(highestKey).toFixed(0)}</div>
+          <div className="label">{t('analysis.highestMonth')}</div>
+          <div className="value mono">{money.symbol} {monthTotal(highestKey).toFixed(0)}</div>
           <div className="muted" style={{ fontSize: '12px' }}>{monthName(highestKey)}</div>
         </div>
       </div>
@@ -191,24 +200,24 @@ export default function Analysis() {
       {/* Monthly bars */}
       <section className="panel">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-          <h3 className="section-label">Spending per month</h3>
+          <h3 className="section-label">{t('analysis.spendingPerMonth')}</h3>
           <button
             type="button"
             onClick={() => setSplit(s => !s)}
             style={{
               height: '36px', padding: '0 12px', borderRadius: '999px', fontSize: '12px', fontWeight: 600,
               border: '1px solid var(--border)', background: split ? 'var(--ink)' : 'var(--card)',
-              color: split ? 'var(--cream)' : 'var(--ink)'
+              color: split ? 'var(--on-ink)' : 'var(--ink)'
             }}
           >
-            Split by category
+            {t('analysis.splitByCategory')}
           </button>
         </div>
 
         <div style={{ width: '100%', height: 220 }}>
           <ResponsiveContainer>
             <BarChart data={chartData} onClick={handleBarClick} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-              <CartesianGrid vertical={false} stroke="#E4DFD0" strokeDasharray="3 3" />
+              <CartesianGrid vertical={false} stroke="var(--divider)" strokeDasharray="3 3" />
               <XAxis
                 dataKey="label"
                 axisLine={false}
@@ -242,7 +251,7 @@ export default function Analysis() {
               ) : (
                 <Bar dataKey="total" radius={[6, 6, 0, 0]} cursor="pointer">
                   {chartData.map(d => (
-                    <Cell key={d.key} fill={d.key === selected ? '#E8A33D' : '#1A1A1A'} />
+                    <Cell key={d.key} fill={d.key === selected ? '#E8A33D' : 'var(--ink)'} />
                   ))}
                 </Bar>
               )}
@@ -260,7 +269,7 @@ export default function Analysis() {
             ))}
           </div>
         )}
-        <p className="muted" style={{ fontSize: '12px', marginTop: '8px' }}>Tap a bar to see that month below.</p>
+        <p className="muted" style={{ fontSize: '12px', marginTop: '8px' }}>{t('analysis.tapBarHint')}</p>
       </section>
 
       {/* Selected month */}
@@ -269,14 +278,18 @@ export default function Analysis() {
           <div>
             <h3 className="section-label">{monthName(selected)}</h3>
             <div className="mono" style={{ fontSize: '28px', fontWeight: 600, marginTop: '2px' }}>
-              RM {selectedTotal.toFixed(2)}
+              {money.symbol} {selectedTotal.toFixed(2)}
             </div>
             {previousTotal > 0 ? (
               <div style={{ fontSize: '13px', marginTop: '2px', color: delta > 0 ? 'var(--danger)' : 'var(--ok-text)' }}>
-                {delta > 0 ? '▲' : '▼'} RM {Math.abs(delta).toFixed(2)} ({Math.abs((delta / previousTotal) * 100).toFixed(0)}%) vs {monthName(previousKey(selected), false)}
+                {delta > 0 ? '\u25b2' : '\u25bc'} {money.symbol} {t('analysis.vsPrevious', {
+                  delta: Math.abs(delta).toFixed(2),
+                  pct: Math.abs((delta / previousTotal) * 100).toFixed(0),
+                  prev: monthName(previousKey(selected), false)
+                })}
               </div>
             ) : (
-              <div className="muted" style={{ fontSize: '13px', marginTop: '2px' }}>No spending last month to compare</div>
+              <div className="muted" style={{ fontSize: '13px', marginTop: '2px' }}>{t('analysis.noCompare')}</div>
             )}
           </div>
           <button
@@ -284,11 +297,11 @@ export default function Analysis() {
             onClick={() => navigate(`/expenses?year=${selYear}&month=${selMonth - 1}`)}
             style={{ border: 'none', background: 'none', fontSize: '13px', fontWeight: 600, color: 'var(--ink)', height: '44px', whiteSpace: 'nowrap' }}
           >
-            View all →
+            {t('analysis.viewAll')}
           </button>
         </div>
 
-        <div className="seg" role="tablist" aria-label="Group spending by" style={{ margin: '14px 0 6px' }}>
+        <div className="seg" role="tablist" aria-label={t('search.groupAria')} style={{ margin: '14px 0 6px' }}>
           {GROUP_MODES.map(m => (
             <button
               key={m.id}
@@ -298,13 +311,13 @@ export default function Analysis() {
               className={groupMode === m.id ? 'active' : ''}
               onClick={() => setGroupMode(m.id)}
             >
-              {m.label}
+              {t(m.labelKey)}
             </button>
           ))}
         </div>
 
         {rows.length === 0 ? (
-          <p className="muted" style={{ fontSize: '14px', padding: '16px 0' }}>No expenses in {monthName(selected)}.</p>
+          <p className="muted" style={{ fontSize: '14px', padding: '16px 0' }}>{t('analysis.noExpensesInMonth', { month: monthName(selected) })}</p>
         ) : (
           <>
             <div style={{ width: '100%', height: 200 }}>
@@ -332,7 +345,7 @@ export default function Analysis() {
                 <span style={{ flex: 1, minWidth: 0, fontSize: '14px' }}>{row.name}</span>
                 <span className="muted" style={{ fontSize: '13px' }}>{percentLabel(row.amount, selectedTotal)}</span>
                 <span className="mono" style={{ minWidth: '92px', textAlign: 'right', fontSize: '14px', fontWeight: 500 }}>
-                  RM {row.amount.toFixed(2)}
+                  {money.symbol} {row.amount.toFixed(2)}
                 </span>
               </div>
             ))}

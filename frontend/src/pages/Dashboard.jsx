@@ -1,14 +1,30 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import client from '../api/client'
 import MonthNav from '../components/MonthNav'
+import { useMoney } from '../utils/money'
+import { monthLong, shortDate } from '../utils/dates'
 import { GROUP_MODES, groupExpenses, topWithOther, percentLabel } from '../../src/utils/grouping'
+
+// Convert the backend item-search total into display currency when every
+// item shares one foreign currency; falls back to the raw figure otherwise.
+function convertItemTotal(itemResult, money) {
+  if (!itemResult || !itemResult.items || !itemResult.items.length) return 0
+  const firstCode = (itemResult.items[0].currency || 'MYR').toUpperCase()
+  const allSame = itemResult.items.every(i => (i.currency || 'MYR').toUpperCase() === firstCode)
+  if (!allSame || firstCode === money.displayCurrency) return itemResult.total_spent || 0
+  const rate = money.rates[firstCode]
+  if (!rate) return itemResult.total_spent || 0
+  return (itemResult.total_spent || 0) * Number(rate)
+}
 
 const FALLBACK_COLOR = '#A9A69E'
 
 export default function Dashboard() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { t } = useTranslation()
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
   const [itemQuery, setItemQuery] = useState('')
@@ -17,6 +33,9 @@ export default function Dashboard() {
   const [groupMode, setGroupMode] = useState('category')
   const [itemResult, setItemResult] = useState(null)
   const [itemLoading, setItemLoading] = useState(false)
+
+  // Display-currency conversion shared by all money shown on this page
+  const money = useMoney(expenses)
 
   const now = new Date()
   const year = parseInt(searchParams.get('year')) || now.getFullYear()
@@ -62,10 +81,11 @@ export default function Dashboard() {
     return d.getMonth() === month && d.getFullYear() === year
   })
 
-  const total = filtered.reduce((sum, e) => sum + parseFloat(e.total_amount), 0)
+  const filteredConverted = money.converted(filtered)
+  const total = filteredConverted.reduce((sum, e) => sum + (parseFloat(e.total_amount) || 0), 0)
 
   // Rows for the list, and a shorter version (top 4 plus "Other") for the bar and legend
-  const groupRows = groupExpenses(filtered, groupMode, categories, paymentTypes)
+  const groupRows = groupExpenses(filteredConverted, groupMode, categories, paymentTypes)
   const barRows = topWithOther(groupRows, 4)
 
   // Latest three expenses of the month
@@ -78,8 +98,7 @@ export default function Dashboard() {
   }
 
   const isSearching = itemQuery.trim() !== ''
-  const monthLabel = new Date(year, month).toLocaleString('en-US', { month: 'long', year: 'numeric' })
-  const shortDate = iso => new Date(iso + 'T00:00:00').toLocaleString('en-GB', { day: 'numeric', month: 'short' })
+  const monthLabel = monthLong(year, month)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -87,8 +106,8 @@ export default function Dashboard() {
         <MonthNav year={year} month={month} onChange={handleMonthChange} dark />
 
         <div>
-          <div className="hero-label">Spent this month</div>
-          <div className="hero-amount mono">RM {total.toFixed(2)}</div>
+          <div className="hero-label">{t('hero.spentThisMonth')}</div>
+          <div className="hero-amount mono">{money.symbol} {total.toFixed(2)}</div>
         </div>
 
         {total > 0 && (
@@ -110,14 +129,14 @@ export default function Dashboard() {
         )}
 
         <div className="hero-foot">
-          <span>{filtered.length} transaction{filtered.length !== 1 ? 's' : ''}</span>
+          <span>{t('hero.transactions', { count: filtered.length })}</span>
           <button
             type="button"
             className="link"
             onClick={() => navigate(`/monthly?year=${year}&month=${month}`)}
             style={{ border: 'none', background: 'none', font: 'inherit', padding: 0 }}
           >
-            Analysis →
+            {t('hero.analysisLink')}
           </button>
         </div>
       </section>
@@ -129,16 +148,16 @@ export default function Dashboard() {
             <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
           </svg>
           <input
-            aria-label="Search an item"
+            aria-label={t('search.ariaLabel')}
             value={itemQuery}
             onChange={e => setItemQuery(e.target.value)}
-            placeholder="Search an item, e.g. milk"
+            placeholder={t('search.placeholder')}
           />
           {isSearching && (
             <button
               type="button"
               onClick={() => setItemQuery('')}
-              aria-label="Clear search"
+              aria-label={t('search.clearAria')}
               style={{ border: 'none', background: 'none', fontSize: '20px', color: 'var(--muted)', width: '32px', height: '32px' }}
             >
               ×
@@ -146,17 +165,17 @@ export default function Dashboard() {
           )}
         </label>
         <p className="muted" style={{ fontSize: '11px', marginTop: '6px', padding: '0 4px' }}>
-          Searches expenses saved with an item breakdown.
+          {t('search.hint')}
         </p>
       </div>
 
       {isSearching ? (
         <section>
-          {itemLoading && <p className="muted" style={{ fontSize: '14px' }}>Searching...</p>}
+          {itemLoading && <p className="muted" style={{ fontSize: '14px' }}>{t('search.searching')}</p>}
 
           {!itemLoading && itemResult && itemResult.count === 0 && (
             <p className="muted" style={{ fontSize: '14px' }}>
-              No items matching "{itemResult.name}" in {monthLabel}.
+              {t('search.noItems', { name: itemResult.name, month: monthLabel })}
             </p>
           )}
 
@@ -164,13 +183,13 @@ export default function Dashboard() {
             <>
               <div className="mini-card" style={{ marginBottom: '12px' }}>
                 <p className="muted" style={{ fontSize: '12px', marginBottom: '4px' }}>
-                  Spent on "{itemResult.name}" in {monthLabel}
+                  {t('search.spentOnItem', { name: itemResult.name, month: monthLabel })}
                 </p>
                 <p className="mono" style={{ fontSize: '26px', fontWeight: 600 }}>
-                  RM {itemResult.total_spent.toFixed(2)}
+                  {money.symbol} {convertItemTotal(itemResult, money).toFixed(2)}
                 </p>
                 <p className="muted" style={{ fontSize: '12px', marginTop: '6px' }}>
-                  {itemResult.count} purchase{itemResult.count !== 1 ? 's' : ''} · quantity {itemResult.total_quantity}
+                  {t('search.purchases', { count: itemResult.count, qty: itemResult.total_quantity })}
                 </p>
               </div>
 
@@ -182,7 +201,7 @@ export default function Dashboard() {
                       {item.quantity !== 1 && <span className="muted" style={{ marginLeft: '6px', fontWeight: 400 }}>x{item.quantity}</span>}
                     </div>
                     <div className="muted" style={{ fontSize: '12px' }}>
-                      {item.merchant || 'Unnamed'} · {shortDate(item.expense_date)}
+                      {item.merchant || t('common.unnamed')} · {shortDate(item.expense_date)}
                     </div>
                   </div>
                   <span className="mono" style={{ fontSize: '15px', fontWeight: 500 }}>
@@ -196,7 +215,7 @@ export default function Dashboard() {
       ) : (
         <>
           <section>
-            <div className="seg" role="tablist" aria-label="Group spending by" style={{ marginBottom: '8px' }}>
+            <div className="seg" role="tablist" aria-label={t('search.groupAria')} style={{ marginBottom: '8px' }}>
               {GROUP_MODES.map(m => (
                 <button
                   key={m.id}
@@ -206,13 +225,13 @@ export default function Dashboard() {
                   className={groupMode === m.id ? 'active' : ''}
                   onClick={() => setGroupMode(m.id)}
                 >
-                  {m.label}
+                  {t(m.labelKey)}
                 </button>
               ))}
             </div>
 
             {groupRows.length === 0 && (
-              <p className="muted" style={{ fontSize: '14px', padding: '12px 0' }}>No expenses logged this month.</p>
+              <p className="muted" style={{ fontSize: '14px', padding: '12px 0' }}>{t('dashboard.noExpensesThisMonth')}</p>
             )}
 
             {groupRows.map(row => (
@@ -227,7 +246,7 @@ export default function Dashboard() {
                   )}
                 </span>
                 <span className="mono" style={{ textAlign: 'right', fontSize: '15px', fontWeight: 500 }}>
-                  RM {row.amount.toFixed(2)}
+                  {money.symbol} {row.amount.toFixed(2)}
                 </span>
               </div>
             ))}
@@ -236,13 +255,13 @@ export default function Dashboard() {
           {recent.length > 0 && (
             <section>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <h2 className="section-label">Recent</h2>
+                <h2 className="section-label">{t('dashboard.recent')}</h2>
                 <button
                   type="button"
                   onClick={() => navigate(`/expenses?year=${year}&month=${month}`)}
                   style={{ border: 'none', background: 'none', fontSize: '13px', fontWeight: 500, color: 'var(--ink)', padding: '8px 0' }}
                 >
-                  See all
+                  {t('dashboard.seeAll')}
                 </button>
               </div>
 
@@ -252,9 +271,9 @@ export default function Dashboard() {
                   <div key={e.id} className="list-row" style={{ minHeight: '56px', borderBottom: '1px solid var(--divider)' }}>
                     <span className="dot" style={{ background: category?.color || FALLBACK_COLOR }} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '15px', fontWeight: 500 }}>{e.merchant || 'Unnamed'}</div>
+                      <div style={{ fontSize: '15px', fontWeight: 500 }}>{e.merchant || t('common.unnamed')}</div>
                       <div className="muted" style={{ fontSize: '12px' }}>
-                        {category?.name || 'Uncategorized'} · {shortDate(e.expense_date)}
+                        {category?.name || t('common.uncategorized')} · {shortDate(e.expense_date)}
                       </div>
                     </div>
                     <span className="mono" style={{ fontSize: '15px', fontWeight: 500 }}>

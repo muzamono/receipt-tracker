@@ -1,15 +1,22 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
 import client from '../api/client'
 import MonthPicker from '../components/MonthPicker'
+import { useMoney } from '../utils/money'
 
 const COLORS = ['#5B8A72', '#C49A6C', '#8A8780', '#A65D57', '#7A9CC6', '#B8A1C9', '#D4B483']
 
 export default function MonthlyDetail() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { t } = useTranslation()
   const [expenses, setExpenses] = useState([])
+
+  // Convert to display currency so category totals and the pie are correct
+  const money = useMoney(expenses)
+  const convertedExpenses = money.converted(expenses)
   const [categories, setCategories] = useState([])
 
   const now = new Date()
@@ -25,7 +32,7 @@ export default function MonthlyDetail() {
     setSearchParams({ year: newYear, month: newMonth })
   }
 
-  const filtered = expenses.filter(e => {
+  const filtered = convertedExpenses.filter(e => {
     const d = new Date(e.expense_date)
     return d.getMonth() === month && d.getFullYear() === year
   })
@@ -37,9 +44,9 @@ export default function MonthlyDetail() {
   })
 
   const categoryName = (id) => {
-    if (id === 'none') return 'Uncategorized'
+    if (id === 'none') return t('common.uncategorized')
     const found = categories.find(c => c.id === parseInt(id))
-    return found ? found.name : 'Unknown'
+    return found ? found.name : t('common.notSet')
   }
 
   const categoryColor = (id) => {
@@ -74,7 +81,7 @@ export default function MonthlyDetail() {
           cursor: 'pointer'
         }}
       >
-        ← Back to Dashboard
+        {t('monthlyDetail.backToDashboard')}
       </button>
 
       <div style={{ marginBottom: '16px' }}>
@@ -82,11 +89,11 @@ export default function MonthlyDetail() {
       </div>
 
       <p className="mono" style={{ fontSize: '24px', fontWeight: 600, marginBottom: '20px' }}>
-        RM {total.toFixed(2)}
+        {money.symbol} {total.toFixed(2)}
       </p>
 
       {chartData.length === 0 ? (
-        <p style={{ color: '#8A8780', fontSize: '14px' }}>No expenses to show for this month.</p>
+        <p style={{ color: '#8A8780', fontSize: '14px' }}>{t('monthlyDetail.noExpensesThisMonth')}</p>
       ) : (
         <>
           <div style={{ height: '260px', marginBottom: '12px' }}>
@@ -105,7 +112,7 @@ export default function MonthlyDetail() {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(value) => `RM ${value.toFixed(2)}`} />
+                <Tooltip formatter={(value) => `${money.symbol} ${value.toFixed(2)}`} />
               </PieChart>
             </ResponsiveContainer>
           </div>
@@ -129,7 +136,7 @@ export default function MonthlyDetail() {
                 <span style={{ fontSize: '14px' }}>{entry.name}</span>
               </div>
               <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>
-                RM {entry.value.toFixed(2)}
+                {money.symbol} {entry.value.toFixed(2)}
               </span>
             </div>
           ))}

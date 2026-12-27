@@ -1,10 +1,12 @@
 // Shared by the Dashboard and the Analysis page: group expenses by category,
 // merchant or payment type.
 
+import i18n from '../i18n'
+
 export const GROUP_MODES = [
-  { id: 'category', label: 'Category' },
-  { id: 'merchant', label: 'Merchant' },
-  { id: 'payment', label: 'Payment' }
+  { id: 'category', labelKey: 'group.category' },
+  { id: 'merchant', labelKey: 'group.merchant' },
+  { id: 'payment', labelKey: 'group.payment' }
 ]
 
 const PALETTE = ['#7A9CC6', '#5B8A72', '#E8A33D', '#B07BAC', '#C9715B', '#8C9A5B', '#6F8FA8', '#C4A24A']
@@ -34,16 +36,16 @@ export function groupExpenses(expenses, mode, categories = [], paymentTypes = []
 
     if (mode === 'merchant') {
       key = merchantKey(e.merchant)
-      name = e.merchant || 'Unnamed'
+      name = e.merchant || i18n.t('common.unnamed')
     } else if (mode === 'payment') {
       const index = paymentTypes.findIndex(p => p.id === e.payment_type_id)
       key = e.payment_type_id ? `p${e.payment_type_id}` : 'none'
-      name = index >= 0 ? paymentTypes[index].name : 'Not set'
+      name = index >= 0 ? paymentTypes[index].name : i18n.t('common.notSet')
       color = index >= 0 ? PALETTE[index % PALETTE.length] : OTHER_COLOR
     } else {
       const cat = categories.find(c => c.id === e.category_id)
       key = e.category_id ? `c${e.category_id}` : 'none'
-      name = cat ? cat.name : 'Uncategorized'
+      name = cat ? cat.name : i18n.t('common.uncategorized')
       color = cat?.color || OTHER_COLOR
     }
 

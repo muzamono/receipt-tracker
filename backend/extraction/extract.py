@@ -155,7 +155,10 @@ def extract_receipt(image_input: str | Path | bytes | Image.Image) -> dict:
     - Return ONLY valid information found on the receipt.
     - Do not guess. If a value cannot be read, leave it null.
     - Normalize dates to YYYY-MM-DD.
-    - Default currency to MYR if unclear.
+    - Detect the currency from the receipt (currency symbol, code, or wording),
+      e.g. RM/Ringgit -> MYR, $ with Singapore context -> SGD, US$ or USD -> USD.
+      Use standard 3-letter ISO codes (MYR, SGD, USD, etc.).
+      Only use MYR as a last resort when the currency is genuinely ambiguous.
     - Set is_receipt to false if the image is not a receipt or invoice.
     - In issues, list up to 3 short, specific problems that affected reading
       (for example "Total amount is cut off", "Item prices are blurry",

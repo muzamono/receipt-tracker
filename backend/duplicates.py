@@ -58,6 +58,7 @@ def find_duplicate(
     merchant: Optional[str],
     expense_date: Optional[date],
     total_amount,
+    user_id: Optional[int] = None,
     exclude_id: Optional[int] = None,
 ) -> Optional[Expense]:
     """Find a saved expense with the same date and total and a matching merchant."""
@@ -69,6 +70,8 @@ def find_duplicate(
         Expense.expense_date == expense_date,
         Expense.total_amount == amount,
     )
+    if user_id is not None:
+        query = query.filter(Expense.user_id == user_id)
     if exclude_id is not None:
         query = query.filter(Expense.id != exclude_id)
 
@@ -96,11 +99,13 @@ def file_sha256(file_bytes: bytes) -> str:
     return hashlib.sha256(file_bytes).hexdigest()
 
 
-def find_expense_by_photo(db: Session, file_hash: str) -> Optional[Expense]:
+def find_expense_by_photo(db: Session, file_hash: str, user_id: Optional[int] = None) -> Optional[Expense]:
     """Find a saved expense whose receipt photo has exactly these bytes."""
-    return (
+    query = (
         db.query(Expense)
         .join(Receipt, Expense.receipt_id == Receipt.id)
         .filter(Receipt.file_hash == file_hash)
-        .first()
     )
+    if user_id is not None:
+        query = query.filter(Expense.user_id == user_id)
+    return query.first()

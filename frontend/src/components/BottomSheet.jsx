@@ -1,9 +1,11 @@
 import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 
 // A panel that slides up from the bottom. The close button or Escape closes it.
 // The dim area is not tappable, so a stray tap cannot throw away a half-filled form.
 // The page behind it does not scroll while it is open.
 export default function BottomSheet({ title, onClose, children }) {
+  const { t } = useTranslation()
   useEffect(() => {
     function handleKey(e) {
       if (e.key === 'Escape') onClose()
@@ -24,7 +26,7 @@ export default function BottomSheet({ title, onClose, children }) {
         <div className="sheet-grip" />
         <div className="sheet-head">
           <h2>{title}</h2>
-          <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="sheet-close" aria-label={t('app.close')} onClick={onClose}>×</button>
         </div>
         <div className="sheet-body">{children}</div>
       </section>

@@ -27,6 +27,7 @@ CREATE TABLE expenses (
     expense_date DATE,
     total_amount NUMERIC(10, 2) NOT NULL,
     currency TEXT DEFAULT 'MYR',
+    rate_snapshot NUMERIC(14, 6),
     category_id INT REFERENCES categories(id),
     notes TEXT,
     created_at TIMESTAMP DEFAULT NOW(),
@@ -67,3 +68,9 @@ INSERT INTO payment_types (id, name) VALUES
 -- Move the ID counters past the seeded rows
 SELECT setval(pg_get_serial_sequence('categories', 'id'), 8, true);
 SELECT setval(pg_get_serial_sequence('payment_types', 'id'), 6, true);
+CREATE TABLE exchange_rates (
+    id SERIAL PRIMARY KEY,
+    base_currency TEXT NOT NULL UNIQUE,
+    rates JSONB,
+    fetched_at TIMESTAMP DEFAULT NOW()
+);

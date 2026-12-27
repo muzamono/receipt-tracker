@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import client from '../api/client'
 
 const textButton = {
@@ -11,16 +12,17 @@ const textButton = {
   color: 'var(--ink)'
 }
 
-function failureMessage(err) {
-  const detail = err?.response?.data?.detail
-  return typeof detail === 'string' && detail ? detail : 'Something went wrong. Please try again.'
-}
-
 export default function PaymentTypes() {
+  const { t } = useTranslation()
   const [paymentTypes, setPaymentTypes] = useState([])
   const [newName, setNewName] = useState('')
   const [editingId, setEditingId] = useState(null)
   const [editName, setEditName] = useState('')
+
+  function failureMessage(err) {
+    const detail = err?.response?.data?.detail
+    return typeof detail === 'string' && detail ? detail : t('paymentTypes.failure')
+  }
 
   function fetchPaymentTypes() {
     client.get('/payment-types').then(res => setPaymentTypes(res.data))
@@ -43,7 +45,7 @@ export default function PaymentTypes() {
   }
 
   function handleDelete(paymentType) {
-    if (!window.confirm(`Delete the payment type "${paymentType.name}"?`)) return
+    if (!window.confirm(t('paymentTypes.confirmDelete', { name: paymentType.name }))) return
     client
       .delete(`/payment-types/${paymentType.id}`)
       .then(fetchPaymentTypes)
@@ -68,18 +70,18 @@ export default function PaymentTypes() {
 
   return (
     <section className="panel">
-      <h2 className="section-label" style={{ marginBottom: '12px' }}>Payment types</h2>
+      <h2 className="section-label" style={{ marginBottom: '12px' }}>{t('paymentTypes.title')}</h2>
 
       <form onSubmit={handleAdd} style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
         <input
           className="field"
-          aria-label="New payment type"
-          placeholder="New payment type"
+          aria-label={t('paymentTypes.newName')}
+          placeholder={t('paymentTypes.newName')}
           value={newName}
           onChange={e => setNewName(e.target.value)}
           style={{ flex: 1, minWidth: 0 }}
         />
-        <button type="submit" className="btn btn-ink" style={{ flex: 'none' }}>Add</button>
+        <button type="submit" className="btn btn-ink" style={{ flex: 'none' }}>{t('paymentTypes.add')}</button>
       </form>
 
       {paymentTypes.map(pt => (
@@ -88,19 +90,19 @@ export default function PaymentTypes() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minHeight: '52px' }}>
               <input
                 className="field"
-                aria-label="Payment type name"
+                aria-label={t('paymentTypes.typeName')}
                 value={editName}
                 onChange={e => setEditName(e.target.value)}
                 style={{ flex: 1, minWidth: 0, height: '44px' }}
               />
-              <button type="button" style={textButton} onClick={() => handleUpdate(pt.id)}>Save</button>
-              <button type="button" style={{ ...textButton, color: 'var(--muted)', fontWeight: 500 }} onClick={() => setEditingId(null)}>Cancel</button>
+              <button type="button" style={textButton} onClick={() => handleUpdate(pt.id)}>{t('paymentTypes.save')}</button>
+              <button type="button" style={{ ...textButton, color: 'var(--muted)', fontWeight: 500 }} onClick={() => setEditingId(null)}>{t('paymentTypes.cancel')}</button>
             </div>
           ) : (
             <div className="list-row" style={{ minHeight: '52px' }}>
               <span style={{ flex: 1, minWidth: 0, fontSize: '15px' }}>{pt.name}</span>
-              <button type="button" style={textButton} onClick={() => startEdit(pt)}>Edit</button>
-              <button type="button" style={{ ...textButton, color: 'var(--danger)' }} onClick={() => handleDelete(pt)}>Delete</button>
+              <button type="button" style={textButton} onClick={() => startEdit(pt)}>{t('paymentTypes.edit')}</button>
+              <button type="button" style={{ ...textButton, color: 'var(--danger)' }} onClick={() => handleDelete(pt)}>{t('paymentTypes.delete')}</button>
             </div>
           )}
         </div>

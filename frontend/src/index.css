@@ -17,7 +17,39 @@
   --warn-bg: #F7E8C6;
   --warn-text: #8A5E12;
   --bad-bg: #F6DDD7;
+  --dash-border: #BDBAB1;
+  --dayhead-bg: #E8E2D2;
+  --handle-bg: #D4D1C8;
+  /* text colour used on ink/ink-soft surfaces (light theme: cream-ish) */
+  --on-ink: #F3F0E8;
 }
+
+/* Dark palette, applied via data-theme on <html> (set by ThemeSync).
+   The amber brand colour stays identical in both themes. */
+:root[data-theme="dark"] {
+  --bg: #191713;
+  --card: #221F1A;
+  --border: #3B3830;
+  --divider: #322E28;
+  --ink: #EFECE4;
+  --ink-soft: #E2DED5;
+  --amber: #E8A33D;
+  --muted: #ABA79D;
+  --faint: #7B776E;
+  --danger: #E0705F;
+  --ok-bg: #263830;
+  --ok-text: #9CCFB0;
+  --warn-bg: #3C3118;
+  --warn-text: #E7BE6B;
+  --bad-bg: #3C251F;
+  --dash-border: #5A564C;
+  --dayhead-bg: #2A2721;
+  --handle-bg: #403D35;
+  /* on ink surfaces flips dark now that --ink is light */
+  --on-ink: #191713;
+}
+
+:root[data-theme="dark"] body, :root[data-theme="dark"] .sheet-body { color-scheme: dark; }
 
 * {
   margin: 0;
@@ -165,9 +197,9 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
-.btn-ink {
+ .btn-ink {
   background: var(--ink);
-  color: var(--cream);
+  color: var(--on-ink);
 }
 
 .btn-amber {
@@ -184,8 +216,8 @@ select:focus-visible {
 
 .btn-dashed {
   background: none;
-  border: 1px dashed #BDBAB1;
-  color: #4A4843;
+  border: 1px dashed var(--dash-border);
+  color: var(--ink-soft);
   font-weight: 500;
 }
 
@@ -275,7 +307,7 @@ select:focus-visible {
   padding: 0 16px;
   border-radius: 999px;
   background: var(--ink-soft);
-  color: var(--cream);
+  color: var(--on-ink);
 }
 
 .month-input {
@@ -290,7 +322,7 @@ select:focus-visible {
 
 .hero-card {
   background: var(--ink);
-  color: var(--cream);
+  color: var(--on-ink);
   border-radius: 16px;
   padding: 12px 20px 20px;
   display: flex;
@@ -383,7 +415,7 @@ select:focus-visible {
 .chip.active {
   background: var(--ink);
   border-color: var(--ink);
-  color: var(--cream);
+  color: var(--on-ink);
   font-weight: 500;
 }
 
@@ -405,7 +437,7 @@ select:focus-visible {
   align-items: baseline;
   justify-content: space-between;
   padding: 10px 14px;
-  background: #E8E2D2;
+  background: var(--dayhead-bg);
   border-bottom: 1px solid var(--border);
 }
 
@@ -550,7 +582,7 @@ select:focus-visible {
   height: 4px;
   margin-top: 10px;
   border-radius: 2px;
-  background: #D4D1C8;
+  background: var(--handle-bg);
 }
 
 .sheet-head {
@@ -602,7 +634,7 @@ select:focus-visible {
 
 .seg button.active {
   background: var(--ink);
-  color: var(--cream);
+  color: var(--on-ink);
   font-weight: 600;
 }
 
@@ -679,4 +711,100 @@ select:focus-visible {
    which draws as a black rectangle around the chart */
 .recharts-wrapper :focus {
   outline: none;
+}
+
+/* ---------- Header with logout ---------- */
+
+.app-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.app-header-row h1 { flex: 1; }
+
+.logout-btn {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 6px 2px;
+}
+
+.logout-btn:hover {
+  color: var(--ink);
+}
+
+.theme-toggle {
+  background: none;
+  border: none;
+  padding: 6px 8px;
+  margin-left: 10px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.theme-toggle:hover {
+  color: var(--ink);
+}
+
+/* ---------- Auth screen ---------- */
+
+.auth-page {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px 96px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  padding: 28px 24px;
+}
+
+.auth-title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: 18px;
+}
+
+.auth-error {
+  background: var(--bad-bg);
+  color: var(--danger);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  margin-bottom: 14px;
+}
+
+.auth-field {
+  margin-bottom: 12px;
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.auth-switch {
+  display: block;
+  width: 100%;
+  margin-top: 18px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: underline;
+}
+
+.auth-switch:hover {
+  color: var(--ink);
 }

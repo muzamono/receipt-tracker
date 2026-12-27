@@ -1,20 +1,19 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import client, { receiptImageUrl, baseURL } from '../api/client'
 import ExpenseForm from '../components/ExpenseForm'
 import MonthNav from '../components/MonthNav'
+import { useMoney } from '../utils/money'
+import { dayLabel } from '../utils/dates'
 import BottomSheet from '../components/BottomSheet'
 
 const FALLBACK_COLOR = '#A9A69E'
 const DAYS_PER_PAGE = 7
 
-function dayLabel(iso) {
-  const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
-}
-
 export default function Expenses() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { t } = useTranslation()
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
   const [paymentTypes, setPaymentTypes] = useState([])
@@ -24,7 +23,8 @@ export default function Expenses() {
   const [categoryFilter, setCategoryFilter] = useState(null)
   const [visibleDays, setVisibleDays] = useState(DAYS_PER_PAGE)
   const [menuOpen, setMenuOpen] = useState(false)
-
+  // Convert foreign amounts to the user's display currency (shared hook).
+  const money = useMoney(expenses)
   function fetchExpenses() {
     client.get('/expenses').then(res => setExpenses(res.data))
   }
@@ -34,6 +34,11 @@ export default function Expenses() {
     client.get('/categories').then(res => setCategories(res.data))
     client.get('/payment-types').then(res => setPaymentTypes(res.data))
   }, [])
+
+
+  function formatMoney(value, digits = 2) {
+    return money.fmt(value, digits)
+  }
 
   // The add button in the app shell links here with ?add=1
   useEffect(() => {
@@ -57,9 +62,9 @@ export default function Expenses() {
   }
 
   function handleDelete(expense) {
-    const label = expense.merchant || 'this expense'
+    const label = expense.merchant || t('common.unnamed')
     const amount = `${expense.currency} ${parseFloat(expense.total_amount).toFixed(2)}`
-    const confirmed = window.confirm(`Delete ${label} (${amount})? This cannot be undone.`)
+    const confirmed = window.confirm(t('expenses.confirmDelete', { label, amount }))
     if (!confirmed) return
     client.delete(`/expenses/${expense.id}`).then(() => {
       setExpandedId(null)
@@ -97,7 +102,10 @@ export default function Expenses() {
     ? monthExpenses.filter(e => e.category_id === categoryFilter)
     : monthExpenses
 
-  const shownTotal = shown.reduce((sum, e) => sum + parseFloat(e.total_amount), 0)
+  const shownTotal = shown.reduce((sum, e) => {
+    const v = money.valueOf(e)
+    return sum + (v !== null ? v : parseFloat(e.total_amount) || 0)
+  }, 0)
 
   // Newest day first, then group by day
   const days = useMemo(() => {
@@ -107,15 +115,16 @@ export default function Expenses() {
     const groups = []
     for (const e of sorted) {
       const last = groups[groups.length - 1]
+      const value = money.valueOf(e) ?? (parseFloat(e.total_amount) || 0)
       if (last && last.date === e.expense_date) {
         last.items.push(e)
-        last.total += parseFloat(e.total_amount)
+        last.total += value
       } else {
-        groups.push({ date: e.expense_date, total: parseFloat(e.total_amount), items: [e] })
+        groups.push({ date: e.expense_date, total: value, items: [e] })
       }
     }
     return groups
-  }, [shown])
+  }, [shown, money.rates, money.displayCurrency])
 
   const shownDays = days.slice(0, visibleDays)
 
@@ -130,7 +139,7 @@ export default function Expenses() {
         </div>
         <button
           type="button"
-          aria-label="More options"
+          aria-label={t('expenses.moreOptions')}
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen(o => !o)}
           style={{
@@ -138,27 +147,27 @@ export default function Expenses() {
             background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center'
           }}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="#1A1A1A" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--ink)" aria-hidden="true">
             <circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" />
           </svg>
         </button>
         {menuOpen && (
           <div
             onClick={() => setMenuOpen(false)}
-            style={{ position: 'fixed', inset: 0, zIndex: 11 }}
+            style={{ position: 'fixed', top: 0, bottom: 0, left: 0, right: 0, zIndex: 11 }}
           />
         )}
         {menuOpen && (
           <div className="menu" onClick={() => setMenuOpen(false)}>
-            <a href={`${csvBase}?year=${year}&month=${month}`}>Export CSV (this month)</a>
-            <a href={csvBase}>Export CSV (all)</a>
+            <a href={`${csvBase}?year=${year}&month=${month}`}>{t('expenses.exportThisMonth')}</a>
+            <a href={csvBase}>{t('expenses.exportAll')}</a>
           </div>
         )}
       </div>
 
       <div className="muted" style={{ marginTop: '10px', fontSize: '13px' }}>
-        {shown.length} expense{shown.length !== 1 ? 's' : ''} ·{' '}
-        <span className="mono" style={{ color: 'var(--ink)', fontWeight: 500 }}>RM {shownTotal.toFixed(2)}</span>
+        {t('expenses.expensesCount', { count: shown.length })} ·{' '}
+        <span className="mono" style={{ color: 'var(--ink)', fontWeight: 500 }}>{money.symbol} {shownTotal.toFixed(2)}</span>
       </div>
 
       {/* Category chips */}
@@ -169,7 +178,7 @@ export default function Expenses() {
             className={`chip${categoryFilter === null ? ' active' : ''}`}
             onClick={() => { setCategoryFilter(null); setVisibleDays(DAYS_PER_PAGE) }}
           >
-            All
+            {t('expenses.all')}
           </button>
           {categories.map(c => (
             <button
@@ -186,14 +195,14 @@ export default function Expenses() {
       )}
 
       {days.length === 0 && (
-        <p className="muted" style={{ fontSize: '14px', padding: '24px 4px' }}>No expenses to show.</p>
+        <p className="muted" style={{ fontSize: '14px', padding: '24px 4px' }}>{t('expenses.noExpensesToShow')}</p>
       )}
 
       {shownDays.map(day => (
         <section key={day.date} className="day-card">
           <div className="day-head section-label">
             <span>{dayLabel(day.date)}</span>
-            <span className="mono" style={{ letterSpacing: 0 }}>RM {day.total.toFixed(2)}</span>
+            <span className="mono" style={{ letterSpacing: 0 }}>{money.symbol} {day.total.toFixed(2)}</span>
           </div>
 
           {day.items.map(e => {
@@ -201,7 +210,7 @@ export default function Expenses() {
             const paymentType = paymentTypeById(e.payment_type_id)
             const lineItems = Array.isArray(e.line_items) ? e.line_items : []
             const isOpen = expandedId === e.id
-            const subtitle = [category?.name, paymentType?.name, lineItems.length ? `${lineItems.length} items` : null]
+            const subtitle = [category?.name, paymentType?.name, lineItems.length ? t('expenses.itemsN', { count: lineItems.length }) : null]
               .filter(Boolean)
               .join(' · ')
 
@@ -215,13 +224,20 @@ export default function Expenses() {
                 >
                   <span className="dot" style={{ background: category?.color || FALLBACK_COLOR }} />
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <span className="title" style={{ display: 'block' }}>{e.merchant || 'Unnamed'}</span>
-                    <span className="sub" style={{ display: 'block' }}>{subtitle || 'No category'}</span>
+                    <span className="title" style={{ display: 'block' }}>{e.merchant || t('common.unnamed')}</span>
+                    <span className="sub" style={{ display: 'block' }}>{subtitle || t('expenses.noCategory')}</span>
                   </span>
-                  <span className="mono amount" style={{ fontSize: '15px', fontWeight: 500 }}>
-                    {parseFloat(e.total_amount).toFixed(2)}
+                  <span style={{ textAlign: 'right' }}>
+                    <span className="mono amount" style={{ display: 'block', fontSize: '15px', fontWeight: 500 }}>
+                      {formatMoney(money.valueOf(e) ?? (parseFloat(e.total_amount) || 0))}
+                    </span>
+                    {(e.currency || 'MYR').toUpperCase() !== money.displayCurrency && (
+                      <span className="mono" style={{ display: 'block', fontSize: '11px', color: 'var(--faint)' }}>
+                        {e.currency.toUpperCase()} {parseFloat(e.total_amount).toFixed(2)}
+                      </span>
+                    )}
                   </span>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={isOpen ? '#1A1A1A' : '#A9A69E'} strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={isOpen ? 'var(--ink)' : 'var(--faint)'} strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                     <path d={isOpen ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} />
                   </svg>
                 </button>
@@ -244,7 +260,7 @@ export default function Expenses() {
 
                     {lineItems.length > 0 && (
                       <div className="detail-total">
-                        <span>Items total</span>
+                        <span>{t('expenses.itemsTotal')}</span>
                         <span className="mono" style={{ color: 'var(--ink)', fontWeight: 600 }}>
                           {lineItems.reduce((s, it) => s + (parseFloat(it.total) || 0), 0).toFixed(2)}
                         </span>
@@ -252,7 +268,7 @@ export default function Expenses() {
                     )}
 
                     {e.notes && (
-                      <div className="muted" style={{ fontSize: '13px' }}>Notes: {e.notes}</div>
+                      <div className="muted" style={{ fontSize: '13px' }}>{t('expenses.notesLabel')}{e.notes}</div>
                     )}
 
                     {e.receipt?.file_path && (
@@ -264,20 +280,20 @@ export default function Expenses() {
                       >
                         <img
                           src={receiptImageUrl(e.receipt.file_path)}
-                          alt="Receipt"
+                          alt={t('expenses.receiptPhoto')}
                           onError={ev => { ev.target.style.display = 'none' }}
                           style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border)' }}
                         />
                         <span>
-                          <span style={{ display: 'block', fontSize: '14px', fontWeight: 500 }}>Receipt photo</span>
-                          <span className="muted" style={{ display: 'block', fontSize: '12px' }}>Tap to view</span>
+                          <span style={{ display: 'block', fontSize: '14px', fontWeight: 500 }}>{t('expenses.receiptPhoto')}</span>
+                          <span className="muted" style={{ display: 'block', fontSize: '12px' }}>{t('expenses.tapToView')}</span>
                         </span>
                       </a>
                     )}
 
                     <div className="detail-actions">
-                      <button type="button" style={{ borderColor: 'var(--ink)' }} onClick={() => startEdit(e)}>Edit</button>
-                      <button type="button" style={{ color: 'var(--danger)' }} onClick={() => handleDelete(e)}>Delete</button>
+                      <button type="button" style={{ borderColor: 'var(--ink)' }} onClick={() => startEdit(e)}>{t('expenses.edit')}</button>
+                      <button type="button" style={{ color: 'var(--danger)' }} onClick={() => handleDelete(e)}>{t('expenses.delete')}</button>
                     </div>
                   </div>
                 )}
@@ -294,12 +310,12 @@ export default function Expenses() {
           style={{ margin: '16px auto 0', width: '280px' }}
           onClick={() => setVisibleDays(v => v + DAYS_PER_PAGE)}
         >
-          Show earlier days
+          {t('expenses.showEarlierDays')}
         </button>
       )}
 
       {sheet && (
-        <BottomSheet title={sheet === 'edit' ? 'Edit expense' : 'Add expense'} onClose={closeSheet}>
+        <BottomSheet title={sheet === 'edit' ? t('expenses.editExpense') : t('expenses.addExpense')} onClose={closeSheet}>
           <ExpenseForm
             key={editingExpense ? editingExpense.id : 'new'}
             onSuccess={handleDone}
